@@ -30,6 +30,18 @@ and sets `PYTHONPATH` itself. Set `TINYTYPE_PYTHON=/path/to/python` to use a
 different interpreter. Alternatively install the package (`pip install -e .`)
 to get a `tinytype` console script.
 
+To launch TinyType by double-clicking (application menu or desktop shortcut):
+
+```sh
+./scripts/install_desktop.sh
+```
+
+That installs `~/.local/share/applications/tinytype.desktop`, the icon, a
+`TinyType.desktop` desktop shortcut (when `~/Desktop` exists), and a
+`~/.local/bin/tinytype` symlink to `run.sh`. It does not relabel any files.
+Note that `~/.local/bin/kwtype` is not the GUI app: it is the headless KDE
+Wayland key-injection helper used by Direct typing.
+
 By default models are scanned in `~/devel/asr-models` (change `scan_dirs` in
 settings or use **Import file… / Import folder…** on the Model tab). Importing
 does not copy or move model files.

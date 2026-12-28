@@ -65,8 +65,14 @@ equivalent, so on KDE Wayland it needs `kwtype` (Direct typing) or `dotool`/`ydo
   `/usr/lib64/libKWaylandClient.so.6` (kwayland 6.8.3) linked in. Installed at
   `~/.local/bin/kwtype`; `kwtype --version` reports `KWtype 0.1.0`. Reproduce with
   `scripts/build_kwtype.sh` (needs host `dnf download`, `rpm2cpio`, `cpio`, `curl`, podman).
-  Only `--version`/`--help` and linkage were checked; actual key injection was not exercised to
-  avoid injecting keys into the user's focused window.
+  The build container runs with `--security-opt label=disable` and plain `:ro`/`:rw` mounts, so
+  it does not relabel host files under SELinux. Only `--version`/`--help` and linkage were
+  checked; actual key injection was not exercised to avoid injecting keys into the user's
+  focused window.
+- **Desktop launcher**: `scripts/install_desktop.sh` installs
+  `~/.local/share/applications/tinytype.desktop`, an SVG icon, a `~/Desktop/TinyType.desktop`
+  shortcut and `~/.local/bin/tinytype`. Double-clicking `kwtype` cannot open TinyType because
+  `kwtype` is a CLI helper, not the GUI.
 - **Host tools on 2026-12-28**: `wl-copy`/`wl-paste`, `arecord`, `ffmpeg` and the new `kwtype`
   are present. `wtype`, `dotool`, `ydotool`, `xdotool` are not. Handy's clipboard paste needs
   `dotool` or `ydotool` on KDE Wayland; Direct typing works with `kwtype`.

@@ -32,10 +32,12 @@ fi
 cp "$RUNTIME_LIB" "$TMP/kwayland-root/usr/lib64/"
 ln -sf libKWaylandClient.so.6 "$TMP/kwayland-root/usr/lib64/libKWaylandClient.so"
 
-podman run --rm \
-    -v "$TMP/kwayland-root:/kroot:ro,z" \
-    -v "$TMP/src:/kwtype:ro,z" \
-    -v "$TMP/out:/kwout:rw,z" \
+# Disable SELinux confinement for the build container instead of relabeling
+# anything on the host (no :z/:Z mount options, no chcon/restorecon).
+podman run --rm --security-opt label=disable \
+    -v "$TMP/kwayland-root:/kroot:ro" \
+    -v "$TMP/src:/kwtype:ro" \
+    -v "$TMP/out:/kwout:rw" \
     "$IMAGE" bash -lc '
 set -e
 /usr/lib64/qt6/libexec/moc /kwtype/main.h -o /tmp/moc_main.cpp
