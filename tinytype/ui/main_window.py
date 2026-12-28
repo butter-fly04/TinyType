@@ -43,10 +43,13 @@ from ..config import (
     AUTO_SUBMIT_KEYS,
     CLIPBOARD_HANDLING,
     PASTE_METHODS,
+    SHORTCUT_ACTIVATIONS,
     TYPING_TOOLS,
     VERSION,
+    set_autostart,
 )
 from ..app import IDLE, RECORDING, TRANSCRIBING, Controller
+from ..x11 import ShortcutError, parse_shortcut
 
 _METHOD_LABELS = {
     "shift_insert": "Shift+Insert",
@@ -439,6 +442,20 @@ class PasteTab(QWidget):
 
         layout.addWidget(group)
 
+        app_group = QGroupBox("Application")
+        app_form = QFormLayout(app_group)
+        self.start_hidden_check = QCheckBox("Start hidden in the system tray")
+        self.start_hidden_check.setToolTip("Applies on the next launch")
+        self.show_tray_check = QCheckBox("Show the system tray icon")
+        self.autostart_check = QCheckBox("Start TinyType automatically at login")
+        self.autostart_check.setToolTip(
+            "Creates or removes ~/.config/autostart/tinytype.desktop (XDG autostart)"
+        )
+        app_form.addRow("", self.start_hidden_check)
+        app_form.addRow("", self.show_tray_check)
+        app_form.addRow("", self.autostart_check)
+        layout.addWidget(app_group)
+
         self.session_note = QLabel()
         self.session_note.setWordWrap(True)
         self.session_note.setStyleSheet("color: palette(mid);")
@@ -455,6 +472,9 @@ class PasteTab(QWidget):
         self.auto_submit_key_combo.currentIndexChanged.connect(self._on_auto_submit_key_changed)
         self.script_edit.editingFinished.connect(self._on_script_edited)
         self.script_browse_btn.clicked.connect(self._browse_script)
+        self.start_hidden_check.toggled.connect(self._on_start_hidden_toggled)
+        self.show_tray_check.toggled.connect(self._on_show_tray_toggled)
+        self.autostart_check.toggled.connect(self._on_autostart_toggled)
 
         self.refresh_tools()
         self.load_settings()
@@ -495,6 +515,9 @@ class PasteTab(QWidget):
             idx = self.auto_submit_key_combo.findData(s.get("auto_submit_key"))
             self.auto_submit_key_combo.setCurrentIndex(idx if idx >= 0 else 0)
             self.script_edit.setText(s.get("external_script_path") or "")
+            self.start_hidden_check.setChecked(bool(s.get("start_hidden")))
+            self.show_tray_check.setChecked(bool(s.get("show_tray")))
+            self.autostart_check.setChecked(bool(s.get("autostart_enabled")))
         finally:
             self._loading = False
         self._sync_enabled()
@@ -587,6 +610,29 @@ class PasteTab(QWidget):
             self.script_edit.setText(path)
             self._on_script_edited()
 
+    def _on_start_hidden_toggled(self, checked: bool) -> None:
+        if not self._loading:
+            self.controller.set_setting("start_hidden", bool(checked))
+
+    def _on_show_tray_toggled(self, checked: bool) -> None:
+        if not self._loading:
+            self.controller.set_setting("show_tray", bool(checked))
+
+    def _on_autostart_toggled(self, checked: bool) -> None:
+        if self._loading:
+            return
+        try:
+            set_autostart(bool(checked))
+        except OSError as exc:
+            QMessageBox.warning(self, "Autostart", f"Could not update autostart entry: {exc}")
+            self._loading = True
+            try:
+                self.autostart_check.setChecked(not checked)
+            finally:
+                self._loading = False
+            return
+        self.controller.set_setting("autostart_enabled", bool(checked))
+
 
 # ==========================================================================
 # Shortcut tab
@@ -598,27 +644,92 @@ class ShortcutTab(QWidget):
         super().__init__()
         self.controller = controller
         self.window = window
+        self._loading = False
         layout = QVBoxLayout(self)
 
         intro = QLabel(
-            "<b>Wayland global shortcuts are owned by the desktop environment.</b> "
-            "Like Handy, TinyType does not grab keys itself. Create a custom shortcut "
-            "in your desktop settings that runs the command below. If TinyType is "
-            "already running, the command is forwarded to it over a single-instance "
-            "socket; if not, it starts TinyType and triggers the action."
+            "<b>TinyType registers the global shortcut itself</b> using X11/XWayland "
+            "(the same XGrabKey mechanism Handy's Tauri shortcut uses under KDE Wayland), "
+            "so you do not need to add a shortcut in desktop settings. The default is "
+            "<b>Ctrl+Alt+Space</b>, which avoids Handy's Ctrl+Space. On a pure Wayland "
+            "session without XWayland, or if a key is already taken, use the fallback "
+            "commands below."
         )
         intro.setWordWrap(True)
         intro.setTextFormat(Qt.TextFormat.RichText)
         layout.addWidget(intro)
 
-        form = QFormLayout()
+        group = QGroupBox("Global shortcut")
+        form = QFormLayout(group)
+
+        self.status_label = QLabel("Global shortcut not started.")
+        self.status_label.setWordWrap(True)
+        form.addRow("Status", self.status_label)
+
+        binding_row = QHBoxLayout()
+        self.binding_edit = QLineEdit()
+        self.binding_edit.setPlaceholderText("ctrl+alt+space")
+        self.binding_edit.setToolTip(
+            "Shortcut string such as ctrl+alt+space or ctrl+shift+F9. "
+            "Modifiers: ctrl, shift, alt, super; main key: letter, number, space, F-key, etc."
+        )
+        self.binding_edit.returnPressed.connect(self._apply_binding)
+        self.apply_btn = QPushButton("Apply")
+        self.apply_btn.clicked.connect(self._apply_binding)
+        self.reset_btn = QPushButton("Default")
+        self.reset_btn.clicked.connect(self._reset_binding)
+        binding_row.addWidget(self.binding_edit, 1)
+        binding_row.addWidget(self.apply_btn)
+        binding_row.addWidget(self.reset_btn)
+        form.addRow("Shortcut", binding_row)
+
+        self.binding_error = QLabel("")
+        self.binding_error.setWordWrap(True)
+        self.binding_error.setStyleSheet("color: #dc2626;")
+        self.binding_error.hide()
+        form.addRow("", self.binding_error)
+
+        self.activation_combo = QComboBox()
+        activation_labels = {
+            "push_to_talk": "Push-to-talk — hold to record, release to stop",
+            "hold_or_toggle": "Hold or toggle — hold to record, or tap to keep recording",
+            "toggle": "Toggle — press once to start, press again to stop",
+        }
+        for value in SHORTCUT_ACTIVATIONS:
+            self.activation_combo.addItem(activation_labels.get(value, value), value)
+        form.addRow("Activation", self.activation_combo)
+
+        self.hold_threshold_spin = QSpinBox()
+        self.hold_threshold_spin.setRange(100, 2000)
+        self.hold_threshold_spin.setSingleStep(50)
+        self.hold_threshold_spin.setSuffix(" ms")
+        self.hold_threshold_spin.setToolTip(
+            "Hold-or-toggle: how long the shortcut must be held to count as a hold"
+        )
+        form.addRow("Hold threshold", self.hold_threshold_spin)
+        self.hold_help = QLabel("")
+        self.hold_help.setWordWrap(True)
+        self.hold_help.setStyleSheet("color: palette(mid);")
+        form.addRow("", self.hold_help)
+        layout.addWidget(group)
+
+        fallback_note = QLabel(
+            "<b>Fallback: desktop-environment commands.</b> Use these if the built-in "
+            "global shortcut is unavailable (for example on pure Wayland without "
+            "XWayland) or if you prefer the desktop to own the key."
+        )
+        fallback_note.setWordWrap(True)
+        fallback_note.setTextFormat(Qt.TextFormat.RichText)
+        layout.addWidget(fallback_note)
+
+        fallback_form = QFormLayout()
         self.toggle_edit = QLineEdit()
         self.toggle_edit.setReadOnly(True)
         self.toggle_copy_btn = QPushButton("Copy")
         row = QHBoxLayout()
         row.addWidget(self.toggle_edit, 1)
         row.addWidget(self.toggle_copy_btn)
-        form.addRow("Toggle recording", row)
+        fallback_form.addRow("Toggle recording", row)
         self.toggle_copy_btn.clicked.connect(
             lambda: _copy_to_clipboard(self.toggle_copy_btn, self.toggle_edit.text())
         )
@@ -629,7 +740,7 @@ class ShortcutTab(QWidget):
         row = QHBoxLayout()
         row.addWidget(self.cancel_edit, 1)
         row.addWidget(self.cancel_copy_btn)
-        form.addRow("Cancel", row)
+        fallback_form.addRow("Cancel", row)
         self.cancel_copy_btn.clicked.connect(
             lambda: _copy_to_clipboard(self.cancel_copy_btn, self.cancel_edit.text())
         )
@@ -640,17 +751,84 @@ class ShortcutTab(QWidget):
         row = QHBoxLayout()
         row.addWidget(self.signal_edit, 1)
         row.addWidget(self.signal_copy_btn)
-        form.addRow("Or send SIGUSR2", row)
+        fallback_form.addRow("Or send SIGUSR2", row)
         self.signal_copy_btn.clicked.connect(
             lambda: _copy_to_clipboard(self.signal_copy_btn, self.signal_edit.text())
         )
-        layout.addLayout(form)
+        layout.addLayout(fallback_form)
 
         self.instructions = QTextBrowser()
         self.instructions.setOpenExternalLinks(False)
         layout.addWidget(self.instructions, 1)
 
+        self.activation_combo.currentIndexChanged.connect(self._on_activation_changed)
+        self.hold_threshold_spin.valueChanged.connect(self._on_hold_threshold_changed)
+        self.controller.shortcut_status_changed.connect(self._on_shortcut_status)
+
+        self.load_settings()
         self.refresh()
+
+    def load_settings(self) -> None:
+        s = self.controller.settings
+        self._loading = True
+        try:
+            self.binding_edit.setText(str(s.get("transcribe_shortcut") or ""))
+            idx = self.activation_combo.findData(s.get("shortcut_activation") or "push_to_talk")
+            self.activation_combo.setCurrentIndex(idx if idx >= 0 else 0)
+            self.hold_threshold_spin.setValue(int(s.get("hold_threshold_ms") or 300))
+        finally:
+            self._loading = False
+        self._sync_enabled()
+        self._on_shortcut_status(self.controller.shortcut_status, self.controller.shortcut_active)
+
+    def _sync_enabled(self) -> None:
+        hold_or_toggle = self.activation_combo.currentData() == "hold_or_toggle"
+        self.hold_threshold_spin.setEnabled(hold_or_toggle)
+        self.hold_help.setText(
+            "A release at or after this hold time stops recording; a shorter tap "
+            "keeps recording until the next press."
+            if hold_or_toggle
+            else "Used only by Hold or toggle; Push-to-talk stops on every release and "
+            "Toggle ignores releases."
+        )
+
+    def _on_shortcut_status(self, message: str, active: bool) -> None:
+        if not message:
+            self.status_label.setText("Global shortcut not started.")
+            self.status_label.setStyleSheet("color: palette(mid);")
+            return
+        self.status_label.setText(message)
+        self.status_label.setStyleSheet(
+            "color: #16a34a; font-weight: 600;" if active else "color: #dc2626; font-weight: 600;"
+        )
+
+    def _apply_binding(self) -> None:
+        try:
+            parsed = parse_shortcut(self.binding_edit.text())
+        except ShortcutError as exc:
+            self.binding_error.setText(str(exc))
+            self.binding_error.show()
+            return
+        self.binding_error.hide()
+        self.binding_edit.setText(parsed.canonical)
+        self.controller.set_setting("transcribe_shortcut", parsed.canonical)
+        self._on_shortcut_status(self.controller.shortcut_status, self.controller.shortcut_active)
+
+    def _reset_binding(self) -> None:
+        self.binding_edit.setText("ctrl+alt+space")
+        self._apply_binding()
+
+    def _on_activation_changed(self) -> None:
+        if self._loading:
+            return
+        value = self.activation_combo.currentData()
+        if value:
+            self.controller.set_setting("shortcut_activation", str(value))
+        self._sync_enabled()
+
+    def _on_hold_threshold_changed(self, value: int) -> None:
+        if not self._loading:
+            self.controller.set_setting("hold_threshold_ms", int(value))
 
     def refresh(self) -> None:
         prefix = shortcut_command_prefix()
@@ -660,9 +838,17 @@ class ShortcutTab(QWidget):
         self.toggle_edit.setText(toggle_cmd)
         self.cancel_edit.setText(cancel_cmd)
         self.signal_edit.setText(signal_cmd)
+        self.load_settings()
         self.instructions.setHtml(
             f"""
-            <h3>KDE Plasma (Wayland or X11)</h3>
+            <h3>Built-in global shortcut</h3>
+            <p>The shortcut at the top of this tab is grabbed directly on the X11/XWayland
+               root window (same as Handy), so it works while any app has focus. Press and
+               hold it to record; release to stop (or tap to toggle depending on Activation).
+               If another program already owns the key (for example Handy's Ctrl+Space),
+               TinyType reports the conflict instead of stealing it — choose a free
+               combination such as <b>Ctrl+Alt+Space</b> or close the other program.</p>
+            <h3>Fallback: KDE Plasma (Wayland or X11)</h3>
             <ol>
               <li>Open <i>System Settings → Keyboard → Shortcuts</i>.</li>
               <li>Click <i>Add New… → Command or Script…</i> (or <i>Edit → Add → Command or Script</i>).</li>
@@ -672,14 +858,14 @@ class ShortcutTab(QWidget):
               <li>Repeat with the name <b>Cancel TinyType</b>, command
                   <code>{cancel_cmd}</code>, e.g. <b>Meta+Alt+Escape</b>.</li>
             </ol>
-            <h3>GNOME</h3>
+            <h3>Fallback: GNOME</h3>
             <ol>
               <li>Open <i>Settings → Keyboard → Custom Shortcuts</i> (or <i>Keyboard →
                   View and Customize Shortcuts → Custom Shortcuts</i>) and click <b>+</b>.</li>
               <li>Name: <b>Toggle TinyType</b>; Command: <code>{toggle_cmd}</code>; click <i>Set Shortcut…</i> and press a key.</li>
               <li>Add another entry for Cancel with <code>{cancel_cmd}</code>.</li>
             </ol>
-            <h3>Sway / Hyprland / other Wayland compositors</h3>
+            <h3>Fallback: Sway / Hyprland / other Wayland compositors</h3>
             <p>Bind the same command in your compositor config, for example:<br>
                <code>bindsym $mod+space exec {escape_html(toggle_cmd)}</code><br>
                <code>bind = SUPER, SPACE, exec, {dispatch_escape(toggle_cmd)}</code></p>
@@ -689,13 +875,11 @@ class ShortcutTab(QWidget):
                single-instance command above is more reliable because it also starts
                TinyType when it is not running yet, and supports Cancel.</p>
             <h3>Using the shortcut</h3>
-            <p>Press the toggle shortcut, speak, then press it again (or press Cancel to
-               discard). The transcript is pasted into the window that had focus before
-               you pressed the shortcut. Requirements for the paste/key tools are listed
-               on the Diagnostics tab.</p>
+            <p>The transcript is pasted into the window that had focus when recording
+               ended. Requirements for the paste/key tools are listed on the
+               Diagnostics tab.</p>
             """
         )
-
 
 def escape_html(text: str) -> str:
     return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
@@ -717,6 +901,7 @@ class HistoryTab(QWidget):
         self.controller = controller
         self.window = window
         layout = QVBoxLayout(self)
+        self._loading = False
 
         intro = QLabel(
             "Recent transcripts are kept here so nothing is lost if a paste fails or the "
@@ -724,6 +909,18 @@ class HistoryTab(QWidget):
         )
         intro.setWordWrap(True)
         layout.addWidget(intro)
+
+        limit_row = QHBoxLayout()
+        limit_row.addWidget(QLabel("Keep last"))
+        self.limit_spin = QSpinBox()
+        self.limit_spin.setRange(1, 100)
+        self.limit_spin.setSuffix(" transcripts")
+        self.limit_spin.setToolTip("How many history entries to keep (Handy default: 5)")
+        self.limit_spin.setValue(int(self.controller.settings.get("history_limit") or 5))
+        limit_row.addWidget(self.limit_spin)
+        limit_row.addStretch(1)
+        layout.addLayout(limit_row)
+        self.limit_spin.valueChanged.connect(self._on_limit_changed)
 
         self.table = QTableWidget(0, 4)
         self.table.setHorizontalHeaderLabels(["Time", "Model", "Length", "Text"])
@@ -809,6 +1006,12 @@ class HistoryTab(QWidget):
         self.controller.history_changed.emit()
         self.status_label.setText("History cleared.")
 
+    def _on_limit_changed(self, value: int) -> None:
+        if self._loading:
+            return
+        self.controller.settings.set_history_limit(int(value))
+        self.controller.history_changed.emit()
+
 
 # ==========================================================================
 # Diagnostics tab
@@ -865,6 +1068,15 @@ class DiagnosticsTab(QWidget):
         direct = [name for name, _ in paste.direct_typing_chain("auto")]
         lines.append(f"Paste key-chord tools (auto order): {', '.join(combo) if combo else 'NONE FOUND'}")
         lines.append(f"Direct typing tools (auto order): {', '.join(direct) if direct else 'NONE FOUND'}")
+        lines.append(
+            f"X11 XTest fallback: {'available' if paste.xtest_available() else 'unavailable'} "
+            f"(DISPLAY={os.environ.get('DISPLAY', '') or 'unset'}; needs libX11 + libXtst)"
+        )
+        lines.append(
+            f"Global shortcut: {s.get('transcribe_shortcut')} "
+            f"({s.get('shortcut_activation')}, hold {s.get('hold_threshold_ms')} ms) — "
+            f"{self.controller.shortcut_status or 'not started'}"
+        )
         lines.append("")
 
         lines.append("Tools:")
@@ -883,6 +1095,10 @@ class DiagnosticsTab(QWidget):
             path = paste.find_tool(name) or shutil.which(name)
             state = path if path else "not found"
             lines.append(f"  {name:<10} {state}")
+        lines.append(
+            f"  {'xtest':<10} "
+            f"{'available' if paste.xtest_available() else 'unavailable'} (libX11/libXtst)"
+        )
         ydotool_socket = os.environ.get("YDOTOOL_SOCKET")
         if paste.is_tool_available("ydotool"):
             lines.append(
@@ -916,6 +1132,12 @@ class DiagnosticsTab(QWidget):
             f"language={s.get('language') or 'auto'} threads={s.get('threads')} "
             f"greedy={s.get('greedy')}"
         )
+        lines.append(
+            f"  shortcut={s.get('transcribe_shortcut')} activation={s.get('shortcut_activation')} "
+            f"hold_threshold={s.get('hold_threshold_ms')} ms start_hidden={s.get('start_hidden')} "
+            f"show_tray={s.get('show_tray')} autostart={s.get('autostart_enabled')} "
+            f"history_limit={s.get('history_limit')}"
+        )
         lines.append("")
 
         hints: list[str] = []
@@ -923,9 +1145,10 @@ class DiagnosticsTab(QWidget):
         if method in ("shift_insert", "ctrl_v", "ctrl_shift_v"):
             if not combo:
                 hints.append(
-                    "No clipboard-paste key tool found. On KDE Wayland install dotool or "
-                    "ydotool (or use Direct typing with kwtype); on other Wayland install "
-                    "wtype, dotool or ydotool; on X11 install xdotool."
+                    "No clipboard-paste key tool or X11 XTest fallback found. On KDE Wayland "
+                    "install dotool or ydotool, or make sure XWayland (DISPLAY) and "
+                    "libX11/libXtst are available; on other Wayland install wtype, dotool or "
+                    "ydotool; on X11 install xdotool or libX11/libXtst."
                 )
         elif method == "direct" and not direct:
             hints.append(
@@ -1019,8 +1242,8 @@ class MainWindow(QMainWindow):
         self.recording_row.setVisible(False)
 
         hint = QLabel(
-            "Press your desktop shortcut (see the Shortcut tab) or use the buttons above. "
-            "The transcript is pasted into the focused app when recording stops."
+            "Use the global shortcut (default Ctrl+Alt+Space; see the Shortcut tab) or the "
+            "buttons above. The transcript is pasted into the focused app when recording stops."
         )
         hint.setWordWrap(True)
         hint.setStyleSheet("color: palette(mid);")

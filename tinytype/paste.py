@@ -16,9 +16,11 @@ Handy's Linux strategy, reproduced here:
   but fails hands over to the next one.
 * **Direct typing**: ``kwtype`` first on KDE Wayland, then ``wtype`` (not
   KDE/GNOME), ``dotool``, ``ydotool``; on X11 ``xdotool`` then ``ydotool``.
-* Handy falls back to ``enigo`` when no native tool works.  TinyType has no
-  enigo binding; if no tool is available the paste fails with a clear message
-  and the transcript stays in History.
+* Handy falls back to ``enigo`` when no native tool works.  On Linux enigo
+  injects key chords through X11 XTest (``libX11``/``libXtst``), which also
+  works under KDE Wayland via XWayland.  TinyType mirrors that fallback with
+  ctypes calls to the same libraries (``tinytype.x11``), so Ctrl+V /
+  Ctrl+Shift+V / Shift+Insert and auto-submit work without dotool/ydotool.
 """
 
 from __future__ import annotations
@@ -33,6 +35,8 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Protocol
+
+from . import x11
 
 log = logging.getLogger("tinytype.paste")
 
@@ -596,6 +600,37 @@ def send_key_combo_via_xdotool(method: str) -> None:
         raise PasteError(_tool_error("xdotool", proc))
 
 
+def xtest_available() -> bool:
+    """Whether the X11 XTest fallback (Handy's enigo equivalent) can be used."""
+    try:
+        return x11.xtest_available()
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def inject_xtest_key_combo(
+    modifiers: tuple[str, ...] | list[str], key: str, *, hold_ms: int = 100
+) -> None:
+    try:
+        x11.inject_key_combo(modifiers, key, hold_ms=hold_ms)
+    except (x11.X11Unavailable, x11.ShortcutError, OSError) as exc:
+        raise PasteError(f"X11 XTest key injection failed: {exc}") from exc
+
+
+def send_key_combo_via_xtest(method: str) -> None:
+    """Fallback matching Handy's enigo: Ctrl+V / Ctrl+Shift+V / Shift+Insert via XTest."""
+    combos = {
+        "ctrl_v": (("ctrl",), "v"),
+        "ctrl_shift_v": (("ctrl", "shift"), "v"),
+        "shift_insert": (("shift",), "Insert"),
+    }.get(method)
+    if combos is None:
+        raise PasteError("Unsupported paste method")
+    modifiers, key = combos
+    # Handy's legacy enigo path holds the modifier for 100 ms.
+    inject_xtest_key_combo(modifiers, key, hold_ms=100)
+
+
 def key_combo_tools() -> list[tuple[str, Callable[[str], None]]]:
     """Ordered key-chord tools for this session, mirroring Handy."""
     tools: list[tuple[str, Callable[[str], None]]] = []
@@ -610,6 +645,11 @@ def key_combo_tools() -> list[tuple[str, Callable[[str], None]]]:
         tools.append(("xdotool", send_key_combo_via_xdotool))
     if is_tool_available("ydotool"):
         tools.append(("ydotool", send_key_combo_via_ydotool))
+    # Handy falls back to enigo (XTest) when no external tool worked.  On
+    # KDE Wayland XWayland exposes DISPLAY, so this works there without
+    # installing dotool/ydotool/wtype.
+    if xtest_available():
+        tools.append(("xtest", send_key_combo_via_xtest))
     return tools
 
 
@@ -765,6 +805,14 @@ def send_return_key(key_type: str = "enter") -> str:
             _check(_run_ydotool([*args], timeout=15.0), "ydotool", ydotool=True)
 
         runners.append(("ydotool", _yd))
+    if xtest_available():
+        xtest_mods = {"enter": (), "ctrl_enter": ("ctrl",), "cmd_enter": ("super",)}[key_type]
+        runners.append(
+            (
+                "xtest",
+                lambda mods=xtest_mods: inject_xtest_key_combo(mods, "Return", hold_ms=50),
+            )
+        )
 
     last_error: str | None = None
     for name, run in runners:
@@ -903,11 +951,19 @@ def paste_via_clipboard(
 def _no_tool_message(method: str) -> str:
     combo = _PASTE_METHOD_LABELS.get(method, method)
     where = "KDE Wayland" if is_kde_wayland() else ("Wayland" if is_wayland() else "X11")
-    hint = (
-        "On KDE Wayland install kwtype (or dotool/ydotool); for Direct typing kwtype is enough."
-        if where == "KDE Wayland"
-        else "Install wtype, dotool or ydotool on Wayland; xdotool or ydotool on X11."
-    )
+    if where == "KDE Wayland":
+        hint = (
+            "Install dotool or ydotool (or use Direct typing with kwtype), or make "
+            "sure an X11/XWayland display (DISPLAY) with libX11 and libXtst is "
+            "available for the XTest fallback Handy uses via enigo."
+        )
+    elif where == "Wayland":
+        hint = (
+            "Install wtype, dotool or ydotool, or provide an X11/XWayland display "
+            "with libX11 and libXtst for the XTest fallback."
+        )
+    else:
+        hint = "Install xdotool or ydotool, or make sure libX11 and libXtst are installed."
     return f"No tool available to send {combo} on {where}. {hint}"
 
 

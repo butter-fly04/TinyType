@@ -704,3 +704,223 @@ def test_model_tab_selecting_row_updates_controller(qapp, tmp_path):
         assert settings.get("model_path") == str(a.resolve())
     finally:
         window.close()
+
+
+# ==========================================================================
+# Handy-style shortcut activation modes and settings
+# ==========================================================================
+
+
+def test_controller_push_to_talk_shortcut(qapp, tmp_path):
+    model = make_tiny_model(tmp_path / "models")
+    settings = make_settings(tmp_path, str(model.resolve()))
+    settings.set("shortcut_activation", "push_to_talk")
+    controller, engine, recorder, pasted, _ = make_controller(tmp_path, settings=settings)
+
+    # Release without a press is ignored.
+    controller.handle_shortcut_event(False, 1.0)
+    assert controller.state == IDLE
+
+    controller.handle_shortcut_event(True, 10.0)
+    assert controller.state == RECORDING
+    assert recorder.started is True
+    assert "release" in controller.status
+    # Repeated presses while held are ignored in hold modes.
+    controller.handle_shortcut_event(True, 10.1)
+    assert controller.state == RECORDING
+    controller.handle_shortcut_event(False, 10.2)
+    assert controller.state == TRANSCRIBING
+    assert wait_until(qapp, lambda: controller.state == IDLE)
+    assert controller.status.startswith("Pasted")
+    assert len(pasted) == 1
+
+
+def test_controller_toggle_and_hold_or_toggle_shortcuts(qapp, tmp_path):
+    model = make_tiny_model(tmp_path / "models")
+    settings = make_settings(tmp_path, str(model.resolve()))
+
+    # Toggle: press starts, release ignored, next press stops.
+    settings.set("shortcut_activation", "toggle")
+    controller, engine, recorder, pasted, _ = make_controller(tmp_path, settings=settings)
+    controller.handle_shortcut_event(True, 1.0)
+    assert controller.state == RECORDING
+    controller.handle_shortcut_event(False, 1.1)
+    assert controller.state == RECORDING
+    controller.handle_shortcut_event(True, 2.0)
+    assert controller.state == TRANSCRIBING
+    assert wait_until(qapp, lambda: controller.state == IDLE)
+
+    # Hold-or-toggle: short release locks recording; next press stops.
+    settings.set("shortcut_activation", "hold_or_toggle")
+    settings.set("hold_threshold_ms", 300)
+    rec2 = FakeRecorder()
+    controller2, engine2, rec2, pasted2, _ = make_controller(
+        tmp_path, recorder=rec2, settings=settings
+    )
+    controller2.handle_shortcut_event(True, 10.0)
+    assert controller2.state == RECORDING
+    controller2.handle_shortcut_event(False, 10.1)  # tap < 300 ms
+    assert controller2.state == RECORDING
+    assert rec2.stopped is False
+    assert "press the shortcut again" in controller2.status
+    controller2.handle_shortcut_event(True, 11.0)
+    assert controller2.state == TRANSCRIBING
+    assert wait_until(qapp, lambda: controller2.state == IDLE)
+
+    # Hold-or-toggle: long hold stops on release.
+    rec3 = FakeRecorder()
+    controller3, engine3, rec3, pasted3, _ = make_controller(
+        tmp_path, recorder=rec3, settings=settings
+    )
+    controller3.handle_shortcut_event(True, 20.0)
+    assert controller3.state == RECORDING
+    controller3.handle_shortcut_event(False, 20.4)  # 400 ms >= 300 ms
+    assert controller3.state == TRANSCRIBING
+    assert wait_until(qapp, lambda: controller3.state == IDLE)
+    assert len(pasted3) == 1
+
+
+def test_controller_shortcut_listener_lifecycle(qapp, tmp_path, monkeypatch):
+    model = make_tiny_model(tmp_path / "models")
+    settings = make_settings(tmp_path, str(model.resolve()))
+    controller, engine, recorder, pasted, _ = make_controller(tmp_path, settings=settings)
+    statuses = []
+    controller.shortcut_status_changed.connect(lambda m, ok: statuses.append((m, ok)))
+
+    class FakeListener:
+        created = []
+
+        def __init__(self, binding, callback):
+            import tinytype.x11 as x11
+
+            self.parsed = x11.parse_shortcut(binding)
+            self.callback = callback
+            self.started = False
+            self.stopped = False
+            FakeListener.created.append(self)
+
+        def start(self):
+            self.started = True
+
+        def stop(self):
+            self.stopped = True
+
+        @property
+        def running(self):
+            return self.started and not self.stopped
+
+    monkeypatch.setattr(app_module.global_shortcut, "X11ShortcutListener", FakeListener)
+    controller.start_global_shortcuts()
+    assert controller.shortcut_active is True
+    assert FakeListener.created[-1].started is True
+    assert "ctrl+alt+space" in controller.shortcut_status
+    assert statuses[-1][1] is True
+
+    controller.set_setting("shortcut_activation", "toggle")
+    assert "press to start/stop" in controller.shortcut_status
+    assert FakeListener.created[-1].started is True
+
+    controller.set_setting("transcribe_shortcut", "ctrl+shift+f9")
+    assert FakeListener.created[0].stopped is True
+    assert FakeListener.created[-1].parsed.canonical == "ctrl+shift+f9"
+
+    # Emitting from the listener thread queues events processed on the Qt side.
+    controller._shortcut_listener.callback(True, 30.0)
+    assert controller.state == IDLE
+    controller.process_shortcut_events()
+    assert controller.state == RECORDING
+    controller.shutdown()
+    assert FakeListener.created[-1].stopped is True
+    assert recorder.stopped is True
+
+    # A conflicting binding reports the error instead of raising at startup.
+    settings2 = make_settings(tmp_path / "conflict", str(model.resolve()))
+    controller2, _, _, _, _ = make_controller(tmp_path / "conflict", settings=settings2)
+
+    class FailingListener:
+        def __init__(self, binding, callback):
+            raise app_module.global_shortcut.x11.ShortcutError("already in use")
+
+    monkeypatch.setattr(app_module.global_shortcut, "X11ShortcutListener", FailingListener)
+    notes = []
+    controller2.notification.connect(lambda t, m, e: notes.append((m, e)))
+    controller2.start_global_shortcuts()
+    assert controller2.shortcut_active is False
+    assert "unavailable" in controller2.shortcut_status
+    assert "already in use" in controller2.shortcut_status
+    assert notes and notes[-1][1] is True
+
+
+def test_shortcut_tab_and_easy_handy_settings(qapp, tmp_path, monkeypatch):
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
+    model = make_tiny_model(tmp_path / "models")
+    settings = make_settings(tmp_path, str(model.resolve()))
+    controller, engine, recorder, pasted, clipboard = make_controller(tmp_path, settings=settings)
+    window = MainWindow(controller, tray_available=False)
+    try:
+        st = window.shortcut_tab
+        assert st.binding_edit.text() == "ctrl+alt+space"
+        assert st.activation_combo.currentData() == "push_to_talk"
+        assert st.hold_threshold_spin.isEnabled() is False
+
+        # Invalid shortcut is rejected with an inline error and not saved.
+        st.binding_edit.setText("ctrl+")
+        st._apply_binding()
+        assert st.binding_error.isHidden() is False
+        assert settings.get("transcribe_shortcut") == "ctrl+alt+space"
+
+        # Valid shortcut is normalized and saved.
+        st.binding_edit.setText("Control+Shift+F9")
+        st._apply_binding()
+        assert st.binding_error.isHidden() is True
+        assert settings.get("transcribe_shortcut") == "ctrl+shift+f9"
+        assert st.binding_edit.text() == "ctrl+shift+f9"
+
+        st._reset_binding()
+        assert settings.get("transcribe_shortcut") == "ctrl+alt+space"
+
+        st.activation_combo.setCurrentIndex(st.activation_combo.findData("hold_or_toggle"))
+        assert settings.get("shortcut_activation") == "hold_or_toggle"
+        assert st.hold_threshold_spin.isEnabled() is True
+        st.hold_threshold_spin.setValue(450)
+        assert settings.get("hold_threshold_ms") == 450
+        st.activation_combo.setCurrentIndex(st.activation_combo.findData("toggle"))
+        assert settings.get("shortcut_activation") == "toggle"
+        assert st.hold_threshold_spin.isEnabled() is False
+
+        pt = window.paste_tab
+        pt.start_hidden_check.setChecked(True)
+        assert settings.get("start_hidden") is True
+        tray_events = []
+        controller.tray_visibility_changed.connect(tray_events.append)
+        pt.show_tray_check.setChecked(False)
+        assert settings.get("show_tray") is False
+        assert tray_events[-1] is False
+        pt.show_tray_check.setChecked(True)
+        assert tray_events[-1] is True
+
+        pt.autostart_check.setChecked(True)
+        assert settings.get("autostart_enabled") is True
+        autostart_file = tmp_path / "xdg" / "autostart" / "tinytype.desktop"
+        assert autostart_file.is_file()
+        pt.autostart_check.setChecked(False)
+        assert settings.get("autostart_enabled") is False
+        assert not autostart_file.exists()
+
+        settings.add_history("one")
+        settings.add_history("two")
+        settings.add_history("three")
+        ht = window.history_tab
+        ht.limit_spin.setValue(2)
+        assert settings.get("history_limit") == 2
+        assert [h["text"] for h in settings.get("history")] == ["three", "two"]
+
+        dt = window.diagnostics_tab
+        dt.refresh()
+        text = dt.view.toPlainText()
+        assert "X11 XTest fallback:" in text
+        assert "Global shortcut:" in text
+        assert "shortcut=" in text
+        assert "autostart=" in text
+    finally:
+        window.close()

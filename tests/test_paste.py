@@ -55,7 +55,7 @@ class FakeClipboard:
         self.events.append(("restore_primary", saved))
 
 
-def env_patch(*, wayland=True, kde=False, gnome=False, tools=()):
+def env_patch(*, wayland=True, kde=False, gnome=False, tools=(), xtest=False):
     names = set(tools)
     return mock.patch.multiple(
         P,
@@ -63,6 +63,7 @@ def env_patch(*, wayland=True, kde=False, gnome=False, tools=()):
         is_kde_wayland=lambda: wayland and kde,
         is_gnome_wayland=lambda: wayland and gnome,
         is_tool_available=lambda name: name in names,
+        xtest_available=lambda: xtest,
     )
 
 
@@ -311,6 +312,42 @@ def test_key_combo_tool_order_x11_uses_xdotool_then_ydotool():
     assert names == ["ydotool"]
 
 
+def test_key_combo_tool_order_includes_xtest_fallback_last():
+    with env_patch(wayland=True, kde=True, tools=["dotool"], xtest=True):
+        names = [name for name, _ in P.key_combo_tools()]
+    assert names == ["dotool", "xtest"]
+
+    with env_patch(wayland=True, kde=True, tools=[], xtest=True):
+        names = [name for name, _ in P.key_combo_tools()]
+    assert names == ["xtest"]
+
+
+def test_send_key_combo_via_xtest_maps_methods():
+    calls = []
+    with mock.patch.object(
+        P, "inject_xtest_key_combo", side_effect=lambda mods, key, hold_ms=100: calls.append((mods, key, hold_ms))
+    ):
+        P.send_key_combo_via_xtest("ctrl_v")
+        P.send_key_combo_via_xtest("ctrl_shift_v")
+        P.send_key_combo_via_xtest("shift_insert")
+        with pytest.raises(P.PasteError, match="Unsupported paste method"):
+            P.send_key_combo_via_xtest("direct")
+    assert calls == [
+        (("ctrl",), "v", 100),
+        (("ctrl", "shift"), "v", 100),
+        (("shift",), "Insert", 100),
+    ]
+
+
+def test_try_send_key_combo_uses_xtest_when_no_native_tool():
+    with env_patch(wayland=True, kde=True, tools=[], xtest=True), mock.patch.object(
+        P, "inject_xtest_key_combo"
+    ) as inject:
+        tool = P.try_send_key_combo_linux("ctrl_v")
+    assert tool == "xtest"
+    inject.assert_called_once_with(("ctrl",), "v", hold_ms=100)
+
+
 def test_try_send_key_combo_falls_back_to_next_working_tool():
     calls = []
 
@@ -497,6 +534,32 @@ def test_send_return_key_uses_first_working_tool():
             P.send_return_key("enter")
         with pytest.raises(P.PasteError, match="Unknown auto-submit key"):
             P.send_return_key("bogus")
+
+
+def test_send_return_key_xtest_fallback():
+    seen = []
+
+    def fake_inject(mods, key, hold_ms=50):
+        seen.append((mods, key, hold_ms))
+
+    with env_patch(wayland=False, tools=[], xtest=True), mock.patch.object(
+        P, "inject_xtest_key_combo", side_effect=fake_inject
+    ):
+        assert P.send_return_key("enter") == "xtest"
+        assert P.send_return_key("ctrl_enter") == "xtest"
+        assert P.send_return_key("cmd_enter") == "xtest"
+    assert seen == [
+        ((), "Return", 50),
+        (("ctrl",), "Return", 50),
+        (("super",), "Return", 50),
+    ]
+
+
+def test_xtest_available_delegates_to_x11():
+    with mock.patch.object(P.x11, "xtest_available", return_value=True):
+        assert P.xtest_available() is True
+    with mock.patch.object(P.x11, "xtest_available", side_effect=OSError("no x11")):
+        assert P.xtest_available() is False
 
 
 # ---------------------------------------------------------- Wayland clipboard

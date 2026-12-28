@@ -17,10 +17,14 @@ Press a shortcut, speak, and the transcript is typed/pasted into the focused app
   (`src-tauri/src/clipboard.rs`, `primary_selection.rs`, `input.rs`), fetched from
   `cjpais/Handy` main on 2026-12-28. Reference copy kept in `/tmp/opencode/handy-src`
   (not committed; links below).
-- **Shortcuts (Wayland)** — Handy's Wayland model: the desktop environment owns the key
-  binding. It runs `tinytype --toggle-transcription` / `--cancel` (or `pkill -USR2 -n tinytype`).
-  A single-instance Unix socket forwards those flags to the running app. This is exactly what
-  Handy documents for KDE/GNOME/Sway/Hyprland because Wayland has no global key grab.
+- **Shortcuts** — like Handy/Tauri, TinyType grabs its shortcut through X11/XWayland
+  (`XGrabKey` on the root window), which works under KDE Wayland without desktop
+  configuration. Default is `ctrl+alt+space` (Handy currently owns `ctrl+space`), with
+  Handy activation modes `push_to_talk` (default), `hold_or_toggle` and `toggle`, plus
+  `hold_threshold_ms = 300`. If the key is already grabbed by another program, TinyType
+  reports the conflict instead of stealing it. Fallback: desktop-environment commands
+  `tinytype --toggle-transcription` / `--cancel` (or `pkill -USR2 -n tinytype`) forwarded
+  over the single-instance Unix socket, as Handy documents for pure Wayland.
 - **State**: recording is done with `arecord` (16 kHz mono S16_LE), like Local-ASR.
   Transcription runs in a worker thread after recording stops; no live overlay yet.
 
@@ -30,18 +34,20 @@ Press a shortcut, speak, and the transcript is typed/pasted into the focused app
 | --- | --- |
 | `src-tauri/src/clipboard.rs` (`try_send_key_combo_linux`, `try_direct_typing_linux`, `type_text_via_*`, `send_key_combo_via_*`, `paste_via_clipboard`, `paste_as_configured`, ydotool syntax detection) | `tinytype/paste.py` |
 | `src-tauri/src/primary_selection.rs` | `tinytype/paste.py` (`WaylandClipboard` primary helpers) |
-| `src-tauri/src/input.rs` (`send_paste_*`, `send_return_key`) | `tinytype/paste.py` (tool-based; no enigo) |
+| `src-tauri/src/input.rs` (`send_paste_*`, `send_return_key`, enigo X11/XTest fallback) | `tinytype/paste.py`, `tinytype/x11.py` (XTest via ctypes libX11/libXtst) |
+| `src-tauri/src/shortcut/` + `transcription_coordinator.rs` (XGrabKey/Tauri global shortcut, activation modes) | `tinytype/global_shortcut.py`, `tinytype/x11.py`, `tinytype/app.py` |
 | `src-tauri/src/utils.rs` (`is_wayland`, `is_kde_wayland`, `is_gnome_wayland`) | `tinytype/paste.py` |
 | `src-tauri/src/signal_handle.rs` (SIGUSR2 only on Linux) | `tinytype/app.py` + `tinytype/single_instance.py` |
 | `src-tauri/src/cli.rs` / `lib.rs` single-instance forwarding | `tinytype/cli.py` + `tinytype/single_instance.py` |
-| `src-tauri/src/settings.rs` paste/clipboard defaults | `tinytype/config.py` |
+| `src-tauri/src/settings.rs` paste/clipboard/shortcut/app defaults | `tinytype/config.py` |
 
 Defaults copied from Handy: Linux paste method `shift_insert`, paste delay before 60 ms,
 delay after 500 ms (Linux), clipboard handling `dont_modify`, no trailing space, no auto-submit.
-Known gap: Handy falls back to `enigo` for key injection when no native tool is available,
-and has a receipt-sequenced "reliable paste" for macOS/Windows only. TinyType has no enigo
-equivalent, so on KDE Wayland it needs `kwtype` (Direct typing) or `dotool`/`ydotool`
-(clipboard paste). See "Tooling notes" below.
+Handy falls back to `enigo` (XTest on X11/XWayland) for key injection when no native tool
+works; TinyType now does the same with ctypes `libX11`/`libXtst`, so Ctrl+V / Ctrl+Shift+V /
+Shift+Insert and auto-submit work on KDE Wayland without dotool/ydotool/wtype. Direct typing
+still uses the external tools (`kwtype` on KDE). Handy's receipt-sequenced "reliable paste" is
+macOS/Windows only. See "Tooling notes" below.
 
 ## Milestones
 
@@ -56,6 +62,13 @@ equivalent, so on KDE Wayland it needs `kwtype` (Direct typing) or `dotool`/`ydo
       History, Diagnostics), tray menu, settings persistence, state machine; offscreen smoke tests.
 - [x] **M6 Wire up, docs, manual verification** — README (KDE/GNOME shortcut setup, tool
       requirements), end-to-end checks with real models, notes on anything skipped.
+- [x] **M7 Desktop launcher** — application menu entry, SVG icon, desktop shortcut,
+      `~/.local/bin/tinytype` symlink; kwtype clarified as CLI helper; no-relabel build.
+- [x] **M8 Handy shortcuts & XTest paste fallback** — X11 XTest paste/auto-submit fallback
+      (`tinytype/x11.py`), built-in XGrabKey global shortcut with Handy activation modes
+      (`push_to_talk` default, `hold_or_toggle`, `toggle`, hold threshold), configurable
+      binding defaulting to free `ctrl+alt+space` (Handy uses `ctrl+space`), conflict
+      reporting, plus history limit, start-hidden/show-tray toggles and XDG autostart.
 
 ## Tooling notes / known gaps (updated as we go)
 
@@ -74,9 +87,14 @@ equivalent, so on KDE Wayland it needs `kwtype` (Direct typing) or `dotool`/`ydo
   shortcut and `~/.local/bin/tinytype`. Double-clicking `kwtype` cannot open TinyType because
   `kwtype` is a CLI helper, not the GUI.
 - **Host tools on 2026-12-28**: `wl-copy`/`wl-paste`, `arecord`, `ffmpeg` and the new `kwtype`
-  are present. `wtype`, `dotool`, `ydotool`, `xdotool` are not. Handy's clipboard paste needs
-  `dotool` or `ydotool` on KDE Wayland; Direct typing works with `kwtype`.
-  `ydotool` needs root to install, a running `ydotoold` and `/dev/uinput` access (`input` group).
+  are present. `wtype`, `dotool`, `ydotool`, `xdotool` are not. Handy's working config uses
+  `paste_method=ctrl_v` and gets Ctrl+V through enigo/XTest under KDE Wayland (Handy log shows
+  `xtest_fake_input`); TinyType now uses the same XTest path via `libX11`/`libXtst`. Direct
+  typing works with `kwtype`. `ydotool` needs root to install, a running `ydotoold` and
+  `/dev/uinput` access (`input` group).
+- **Global shortcut verification**: XGrabKey under XWayland confirmed to grab the free default
+  `ctrl+alt+space` and report a BadAccess conflict for Handy's currently-held `ctrl+space`
+  instead of stealing it. Injected XTest press/release was received by the listener.
 - **Microphone unavailable on host**: `arecord` fails with
   `audio open error: Host is down`. Recording startup/error handling, state transitions and
   cleanup were verified with fake recorders in tests and with the live `arecord` failure path;
@@ -87,5 +105,5 @@ equivalent, so on KDE Wayland it needs `kwtype` (Direct typing) or `dotool`/`ydo
   and graceful `SIGTERM`/socket cleanup were verified.
 - Handy's clipboard-image restore is approximated with generic MIME snapshot/restore via
   `wl-paste`/`wl-copy` on Wayland and `QMimeData` on X11.
-- Not implemented (deliberately, v1): live streaming preview/overlay, sound feedback, push-to-talk
-  key hold via global hook, LLM post-processing, model downloads, autostart toggle.
+- Not implemented (deliberately, v1): live streaming preview/overlay, sound feedback, LLM
+  post-processing, model downloads.

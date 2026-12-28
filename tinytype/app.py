@@ -15,7 +15,7 @@ from PySide6.QtCore import QObject, QTimer, Signal
 from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import QApplication, QMenu, QSystemTrayIcon
 
-from . import audio, models, paste
+from . import audio, global_shortcut, models, paste
 from .config import APP_NAME, VERSION, Settings
 from .qt_clipboard import QtClipboard, QtClipboardBridge
 from .recognizer import RecognizerEngine
@@ -65,6 +65,8 @@ class Controller(QObject):
     show_window_requested = Signal()
     quit_requested = Signal()
     job_finished = Signal(object)
+    shortcut_status_changed = Signal(str, bool)  # message, is_active
+    tray_visibility_changed = Signal(bool)
 
     def __init__(
         self,
@@ -93,6 +95,16 @@ class Controller(QObject):
         self._job_counter = 0
         self._cancel_event: threading.Event | None = None
         self._current_audio: Path | None = None
+
+        # Global shortcut state (mirrors Handy's activation modes).
+        self._shortcut_queue: queue.Queue[tuple[bool, float]] = queue.Queue()
+        self._shortcut_listener: global_shortcut.X11ShortcutListener | None = None
+        self._shortcuts_enabled = False
+        self._shortcut_key_down = False
+        self._shortcut_locked = False
+        self._shortcut_pressed_at = 0.0
+        self.shortcut_status = ""
+        self.shortcut_active = False
 
         self.command_queue: queue.Queue[list[str]] = queue.Queue()
 
@@ -153,9 +165,162 @@ class Controller(QObject):
         self.refresh_models()
 
     def set_setting(self, key: str, value) -> None:
+        before = self.settings.get(key)
         self.settings.set(key, value)
         if key == "model_path":
             self.selection_changed.emit(self.selected_model())
+        elif key == "transcribe_shortcut" and self._shortcuts_enabled:
+            if before != value:
+                self.apply_global_shortcut()
+        elif key in ("shortcut_activation", "hold_threshold_ms") and self._shortcuts_enabled:
+            listener = self._shortcut_listener
+            if listener is not None and listener.running:
+                mode = self._shortcut_activation()
+                self._set_shortcut_status(
+                    f"Global shortcut active: {listener.parsed.canonical} "
+                    f"({self._shortcut_mode_label(mode)})",
+                    True,
+                )
+        elif key == "show_tray":
+            self.tray_visibility_changed.emit(bool(value))
+
+    # ------------------------------------------------------------- shortcuts
+    def start_global_shortcuts(self) -> None:
+        """Start the built-in X11/XWayland global shortcut listener.
+
+        Called by the GUI (and not by headless tests) so Ctrl+Space works
+        without adding a custom shortcut in desktop settings, just like Handy.
+        """
+        self._shortcuts_enabled = True
+        self.apply_global_shortcut()
+
+    def apply_global_shortcut(self) -> None:
+        self._stop_shortcut_listener()
+        if not self._shortcuts_enabled:
+            return
+        binding = str(self.settings.get("transcribe_shortcut") or "").strip()
+        if not binding:
+            self._set_shortcut_status("Global shortcut disabled (no binding)", False)
+            return
+        try:
+            listener = global_shortcut.X11ShortcutListener(
+                binding, self._on_global_shortcut_event
+            )
+            listener.start()
+        except Exception as exc:  # noqa: BLE001
+            log.warning("Global shortcut unavailable: %s", exc)
+            message = f"Global shortcut unavailable: {exc}"
+            self._set_shortcut_status(message, False)
+            self.notification.emit("TinyType", message, True)
+            return
+        self._shortcut_listener = listener
+        mode = self._shortcut_activation()
+        self._set_shortcut_status(
+            f"Global shortcut active: {listener.parsed.canonical} "
+            f"({self._shortcut_mode_label(mode)})",
+            True,
+        )
+        log.info("Global shortcut active: %s (%s)", listener.parsed.canonical, mode)
+
+    @staticmethod
+    def _shortcut_mode_label(mode: str) -> str:
+        return {
+            "push_to_talk": "hold to record, release to stop",
+            "hold_or_toggle": "hold to record or tap to toggle",
+            "toggle": "press to start/stop",
+        }.get(mode, mode)
+
+    def _set_shortcut_status(self, message: str, active: bool) -> None:
+        self.shortcut_status = message
+        self.shortcut_active = active
+        self.shortcut_status_changed.emit(message, active)
+
+    def _stop_shortcut_listener(self) -> None:
+        listener, self._shortcut_listener = self._shortcut_listener, None
+        if listener is not None:
+            try:
+                listener.stop()
+            except Exception as exc:  # noqa: BLE001
+                log.warning("Error stopping global shortcut listener: %s", exc)
+
+    def _on_global_shortcut_event(self, pressed: bool, at: float) -> None:
+        # Runs on the listener thread; the Qt thread drains this queue.
+        self._shortcut_queue.put((bool(pressed), float(at)))
+
+    def process_shortcut_events(self, limit: int = 32) -> None:
+        for _ in range(limit):
+            try:
+                pressed, at = self._shortcut_queue.get_nowait()
+            except queue.Empty:
+                break
+            self.handle_shortcut_event(pressed, at)
+
+    def _shortcut_activation(self) -> str:
+        mode = str(self.settings.get("shortcut_activation") or "push_to_talk")
+        if mode not in ("push_to_talk", "hold_or_toggle", "toggle"):
+            mode = "push_to_talk"
+        return mode
+
+    def _reset_shortcut_hold(self) -> None:
+        self._shortcut_key_down = False
+        self._shortcut_locked = False
+        self._shortcut_pressed_at = 0.0
+
+    def handle_shortcut_event(self, pressed: bool, at: float | None = None) -> None:
+        """Apply Handy's shortcut activation modes to a press/release edge.
+
+        * push_to_talk: press starts recording, release stops.
+        * toggle: press starts/stops, releases ignored.
+        * hold_or_toggle: a release at/after hold_threshold_ms stops;
+          an earlier release (a tap) locks recording on until the next press.
+        """
+        at = time.monotonic() if at is None else float(at)
+        mode = self._shortcut_activation()
+
+        if pressed:
+            if self.state == IDLE:
+                if not self.start_recording():
+                    return
+                self._shortcut_key_down = True
+                self._shortcut_pressed_at = at
+                self._shortcut_locked = mode == "toggle"
+                self.status = {
+                    "push_to_talk": "Recording… release the shortcut to stop",
+                    "toggle": "Recording… press the shortcut again to stop",
+                    "hold_or_toggle": "Recording… release to stop, or tap to keep recording",
+                }[mode]
+                self.state_changed.emit(RECORDING, self.status)
+            elif self.state == RECORDING:
+                if self._shortcut_locked or mode == "toggle":
+                    self._reset_shortcut_hold()
+                    self.stop_recording()
+                # Otherwise the key is still held: repeated presses are noise.
+            else:
+                log.debug("Shortcut press ignored while %s", self.state)
+            return
+
+        # Release
+        if self.state != RECORDING or not self._shortcut_key_down:
+            return
+        if mode == "toggle" or self._shortcut_locked:
+            self._shortcut_key_down = False
+            return
+        if mode == "push_to_talk":
+            self._reset_shortcut_hold()
+            self.stop_recording()
+            return
+        # hold_or_toggle
+        held = at - self._shortcut_pressed_at if self._shortcut_pressed_at else 0.0
+        threshold = max(0, int(self.settings.get("hold_threshold_ms") or 300)) / 1000.0
+        self._shortcut_key_down = False
+        if held >= threshold:
+            self._reset_shortcut_hold()
+            self.stop_recording()
+        else:
+            self._shortcut_locked = True
+            self._shortcut_pressed_at = 0.0
+            self.status = "Recording… press the shortcut again to stop"
+            self.state_changed.emit(RECORDING, self.status)
 
     # ------------------------------------------------------------ state flow
     def toggle(self) -> None:
@@ -196,6 +361,7 @@ class Controller(QObject):
     def stop_recording(self) -> None:
         if self.state != RECORDING:
             return
+        self._reset_shortcut_hold()
         self._timer.stop()
         recorder, self.recorder = self.recorder, None
         if recorder is None:
@@ -393,6 +559,7 @@ class Controller(QObject):
 
     def _set_idle(self, status: str) -> None:
         self._timer.stop()
+        self._reset_shortcut_hold()
         self.state = IDLE
         self.status = status
         self.state_changed.emit(IDLE, status)
@@ -431,6 +598,8 @@ class Controller(QObject):
                 self.quit_requested.emit()
 
     def shutdown(self) -> None:
+        self._shortcuts_enabled = False
+        self._stop_shortcut_listener()
         self._timer.stop()
         if self.recorder is not None:
             try:
@@ -571,6 +740,11 @@ def run_gui(args) -> int:
 
         controller.notification.connect(on_notification)
 
+        def on_tray_visibility(visible: bool) -> None:
+            tray.setVisible(bool(visible))
+
+        controller.tray_visibility_changed.connect(on_tray_visibility)
+
     controller.show_window_requested.connect(window.show_and_raise)
     controller.quit_requested.connect(qapp.quit)
 
@@ -585,9 +759,13 @@ def run_gui(args) -> int:
             except queue.Empty:
                 break
             controller.handle_command(argv)
+        controller.process_shortcut_events()
 
     poll_timer.timeout.connect(pump_commands)
     poll_timer.start()
+
+    # Built-in global shortcut (X11/XWayland XGrabKey), like Handy's default.
+    controller.start_global_shortcuts()
 
     if getattr(args, "toggle_transcription", False):
         controller.command_queue.put(["--toggle-transcription"])

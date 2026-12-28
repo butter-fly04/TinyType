@@ -6,7 +6,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from tinytype.config import Settings, default_settings
+from tinytype.config import Settings, default_settings, set_autostart, autostart_path
 
 
 def test_defaults_match_handy_linux():
@@ -19,6 +19,15 @@ def test_defaults_match_handy_linux():
     assert d["auto_submit"] is False
     assert d["append_trailing_space"] is False
     assert d["threads"] == 4
+    # Handy shortcut and app-behaviour defaults. Ctrl+Alt+Space is free by
+    # default and does not collide with Handy's Ctrl+Space.
+    assert d["transcribe_shortcut"] == "ctrl+alt+space"
+    assert d["shortcut_activation"] == "push_to_talk"
+    assert d["hold_threshold_ms"] == 300
+    assert d["history_limit"] == 5
+    assert d["start_hidden"] is False
+    assert d["show_tray"] is True
+    assert d["autostart_enabled"] is False
 
 
 def test_roundtrip_and_type_repair(tmp_path):
@@ -69,6 +78,29 @@ def test_history_limit_and_persist(tmp_path):
     assert [h["text"] for h in s2.get("history")] == ["three", "two"]
     s2.clear_history()
     assert s2.get("history") == []
+
+    # Reducing the limit trims existing history immediately.
+    s2.add_history("a")
+    s2.add_history("b")
+    s2.add_history("c")
+    s2.set_history_limit(2)
+    assert s2.get("history_limit") == 2
+    assert [h["text"] for h in s2.get("history")] == ["c", "b"]
+    s2.set_history_limit(0)
+    assert s2.get("history_limit") == 1
+
+
+def test_autostart_file_toggle(tmp_path, monkeypatch):
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+    path = set_autostart(True, exec_command="/usr/bin/tinytype")
+    assert path == tmp_path / "autostart" / "tinytype.desktop"
+    text = path.read_text()
+    assert "Exec=/usr/bin/tinytype" in text
+    assert "Type=Application" in text
+    assert autostart_path() == path
+    set_autostart(False)
+    assert not path.exists()
+    set_autostart(False)  # idempotent
 
 
 def test_paste_settings_keys(tmp_path):

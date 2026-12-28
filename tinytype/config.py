@@ -10,6 +10,9 @@ from __future__ import annotations
 import copy
 import json
 import os
+import shlex
+import shutil
+import sys
 import tempfile
 import threading
 import time
@@ -23,6 +26,7 @@ PASTE_METHODS = ("shift_insert", "ctrl_v", "ctrl_shift_v", "direct", "external_s
 TYPING_TOOLS = ("auto", "kwtype", "wtype", "dotool", "ydotool", "xdotool")
 CLIPBOARD_HANDLING = ("dont_modify", "copy_to_clipboard")
 AUTO_SUBMIT_KEYS = ("enter", "ctrl_enter", "cmd_enter")
+SHORTCUT_ACTIVATIONS = ("push_to_talk", "hold_or_toggle", "toggle")
 
 
 def default_scan_dir() -> str:
@@ -41,6 +45,50 @@ def data_dir() -> Path:
 
 def settings_path() -> Path:
     return config_dir() / "settings.json"
+
+
+def autostart_path() -> Path:
+    base = os.environ.get("XDG_CONFIG_HOME") or str(Path.home() / ".config")
+    return Path(base) / "autostart" / "tinytype.desktop"
+
+
+def _autostart_command() -> str:
+    root = Path(__file__).resolve().parents[1]
+    run_sh = root / "run.sh"
+    if run_sh.is_file():
+        return shlex.quote(str(run_sh))
+    found = shutil.which("tinytype")
+    if found:
+        return shlex.quote(found)
+    return shlex.join([sys.executable, "-m", "tinytype"])
+
+
+def set_autostart(enabled: bool, *, exec_command: str | None = None) -> Path:
+    """Create or remove the XDG autostart desktop entry (Handy's autostart toggle)."""
+    path = autostart_path()
+    if not enabled:
+        try:
+            path.unlink()
+        except FileNotFoundError:
+            pass
+        return path
+    path.parent.mkdir(parents=True, exist_ok=True)
+    command = exec_command or _autostart_command()
+    root = Path(__file__).resolve().parents[1]
+    icon = root / "tinytype" / "assets" / "tinytype.svg"
+    content = (
+        "[Desktop Entry]\n"
+        "Type=Application\n"
+        "Version=1.0\n"
+        "Name=TinyType\n"
+        "Comment=Offline voice typing\n"
+        f"Exec={command}\n"
+        f"Icon={icon if icon.is_file() else 'tinytype'}\n"
+        "Terminal=false\n"
+        "X-GNOME-Autostart-enabled=true\n"
+    )
+    path.write_text(content, encoding="utf-8")
+    return path
 
 
 def default_settings() -> dict:
@@ -64,11 +112,16 @@ def default_settings() -> dict:
         "auto_submit_key": "enter",
         "append_trailing_space": False,
         "external_script_path": "",
+        # --- shortcuts (Handy names & defaults) -------------------------
+        "transcribe_shortcut": "ctrl+alt+space",
+        "shortcut_activation": "push_to_talk",
+        "hold_threshold_ms": 300,
         # --- app behaviour ----------------------------------------------
         "start_hidden": False,
         "show_tray": True,
+        "autostart_enabled": False,
         "keep_recordings": False,
-        "history_limit": 10,
+        "history_limit": 5,
         "history": [],
     }
 
@@ -184,6 +237,14 @@ class Settings:
     def clear_history(self) -> None:
         with self._lock:
             self._data["history"] = []
+            self.save()
+
+    def set_history_limit(self, limit: int) -> None:
+        with self._lock:
+            limit = max(1, int(limit))
+            self._data["history_limit"] = limit
+            history = [h for h in self._data.get("history", []) if isinstance(h, dict)]
+            self._data["history"] = history[:limit]
             self.save()
 
     # ----------------------------------------------------- model bookkeeping
