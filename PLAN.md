@@ -12,7 +12,7 @@ Press a shortcut, speak, and the transcript is typed/pasted into the focused app
     (`Model(path, vad=..., offline=True, threads=N)` + `transcribe(wav)`).
   - Sherpa ONNX Zipformer (offline + streaming transducer) and Whisper, ported from
     `Local-ASR/asr_models.py`, `asr_worker.py` and `transcribe_bangla.py`.
-  - `assets/silero_vad.onnx` is bundled so TinyASR works without pointing at Local-ASR.
+  - `tinytype/assets/silero_vad.onnx` is bundled so TinyASR works without pointing at Local-ASR.
 - **Linux text input & clipboard** — direct port of Handy's Linux implementation
   (`src-tauri/src/clipboard.rs`, `primary_selection.rs`, `input.rs`), fetched from
   `cjpais/Handy` main on 2026-12-28. Reference copy kept in `/tmp/opencode/handy-src`
@@ -45,27 +45,40 @@ equivalent, so on KDE Wayland it needs `kwtype` (Direct typing) or `dotool`/`ydo
 
 ## Milestones
 
-- [ ] **M1 Scaffold & settings** — git repo, plan, `pyproject.toml`, `config.py`, tests.
-- [ ] **M2 Handy paste/clipboard port** — `paste.py` + unit tests (order of operations, restore on
+- [x] **M1 Scaffold & settings** — git repo, plan, `pyproject.toml`, `config.py`, tests.
+- [x] **M2 Handy paste/clipboard port** — `paste.py` + unit tests (order of operations, restore on
       failure, primary selection only for Shift+Insert, tool fallback chains, ydotool syntax).
-- [ ] **M3 Single instance, CLI, signals** — Unix socket forwarding, SIGUSR2, `--toggle-transcription`,
+- [x] **M3 Single instance, CLI, signals** — Unix socket forwarding, SIGUSR2, `--toggle-transcription`,
       `--cancel`, `--start-hidden`, `--no-tray`, `--transcribe-file`, `--version`; tests.
-- [ ] **M4 Audio + ASR engines** — `audio.py` (arecord), `models.py` + `recognizer.py` (TinyASR,
+- [x] **M4 Audio + ASR engines** — `audio.py` (arecord), `models.py` + `recognizer.py` (TinyASR,
       Sherpa zipformer offline/streaming, Whisper) ported from Local-ASR; tests/smoke runs.
-- [ ] **M5 Qt Widgets UI + tray** — status/control header, tabs (Model, Paste & Input, Shortcut,
+- [x] **M5 Qt Widgets UI + tray** — status/control header, tabs (Model, Paste & Input, Shortcut,
       History, Diagnostics), tray menu, settings persistence, state machine; offscreen smoke tests.
-- [ ] **M6 Wire up, docs, manual verification** — README (KDE/GNOME shortcut setup, tool
+- [x] **M6 Wire up, docs, manual verification** — README (KDE/GNOME shortcut setup, tool
       requirements), end-to-end checks with real models, notes on anything skipped.
 
 ## Tooling notes / known gaps (updated as we go)
 
-- **KDE Wayland key injection (host environment on 2026-12-28)**: `wl-copy`/`wl-paste` are
-  installed, but `kwtype`, `wtype`, `dotool`, `ydotool`, `xdotool` are not. Handy's clipboard
-  paste needs one of `dotool`/`ydotool` on KDE Wayland; Direct typing works with `kwtype`.
-  - `kwtype` (Sporif/KWtype, MIT) needs Qt6 + KWaylandClient + xkbcommon + meson. Host lacks
-    Qt6/KWayland dev; the `localhost/lumaplay-build:fedora44` podman image has Qt6 + g++ but not
-    `KWaylandClient`/meson, and package installs inside the container timed out. Deferred.
-  - `ydotool` needs root to install, a running `ydotoold` and `/dev/uinput` access (`input` group).
+- **kwtype on KDE Wayland** — built locally from Sporif/KWtype source (MIT) using the Qt 6
+  development tools in the `localhost/lumaplay-build:fedora44` podman image, with
+  `kwayland-devel` headers downloaded from Fedora 44 and the host's
+  `/usr/lib64/libKWaylandClient.so.6` (kwayland 6.8.3) linked in. Installed at
+  `~/.local/bin/kwtype`; `kwtype --version` reports `KWtype 0.1.0`. Reproduce with
+  `scripts/build_kwtype.sh` (needs host `dnf download`, `rpm2cpio`, `cpio`, `curl`, podman).
+  Only `--version`/`--help` and linkage were checked; actual key injection was not exercised to
+  avoid injecting keys into the user's focused window.
+- **Host tools on 2026-12-28**: `wl-copy`/`wl-paste`, `arecord`, `ffmpeg` and the new `kwtype`
+  are present. `wtype`, `dotool`, `ydotool`, `xdotool` are not. Handy's clipboard paste needs
+  `dotool` or `ydotool` on KDE Wayland; Direct typing works with `kwtype`.
+  `ydotool` needs root to install, a running `ydotoold` and `/dev/uinput` access (`input` group).
+- **Microphone unavailable on host**: `arecord` fails with
+  `audio open error: Host is down`. Recording startup/error handling, state transitions and
+  cleanup were verified with fake recorders in tests and with the live `arecord` failure path;
+  real end-to-end microphone capture could not be verified here.
+- **Headless smoke**: `--list-models` (text/JSON) and `--transcribe-file` against the real
+  `handy-1798449091.wav` sample with `bn.tzf.gz` returned the expected transcript. Offscreen GUI
+  launch, socket forwarding (`--toggle-transcription`, `--cancel`), relaunch `--show`, `SIGUSR2`
+  and graceful `SIGTERM`/socket cleanup were verified.
 - Handy's clipboard-image restore is approximated with generic MIME snapshot/restore via
   `wl-paste`/`wl-copy` on Wayland and `QMimeData` on X11.
 - Not implemented (deliberately, v1): live streaming preview/overlay, sound feedback, push-to-talk
