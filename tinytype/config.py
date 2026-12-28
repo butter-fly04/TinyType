@@ -1,0 +1,224 @@
+"""Persistent settings for TinyType.
+
+Stored as JSON in ``$XDG_CONFIG_HOME/tinytype/settings.json`` (usually
+``~/.config/tinytype/settings.json``).  Setting names mirror Handy's where a
+matching feature exists so the behaviour is easy to compare.
+"""
+
+from __future__ import annotations
+
+import copy
+import json
+import os
+import tempfile
+import threading
+import time
+from pathlib import Path
+
+APP_NAME = "tinytype"
+VERSION = "0.1.0"
+
+# Paste methods (Handy calls the clipboard ones ctrl_v / ctrl_shift_v / shift_insert).
+PASTE_METHODS = ("shift_insert", "ctrl_v", "ctrl_shift_v", "direct", "external_script", "none")
+TYPING_TOOLS = ("auto", "kwtype", "wtype", "dotool", "ydotool", "xdotool")
+CLIPBOARD_HANDLING = ("dont_modify", "copy_to_clipboard")
+AUTO_SUBMIT_KEYS = ("enter", "ctrl_enter", "cmd_enter")
+
+
+def default_scan_dir() -> str:
+    return str(Path.home() / "devel" / "asr-models")
+
+
+def config_dir() -> Path:
+    base = os.environ.get("XDG_CONFIG_HOME") or str(Path.home() / ".config")
+    return Path(base) / APP_NAME
+
+
+def data_dir() -> Path:
+    base = os.environ.get("XDG_DATA_HOME") or str(Path.home() / ".local" / "share")
+    return Path(base) / APP_NAME
+
+
+def settings_path() -> Path:
+    return config_dir() / "settings.json"
+
+
+def default_settings() -> dict:
+    return {
+        "version": 1,
+        # --- models -----------------------------------------------------
+        "model_path": "",
+        "imported_models": [],  # extra model files/dirs to scan
+        "hidden_models": [],  # paths the user removed from the list
+        "scan_dirs": [default_scan_dir()],
+        "language": "",  # "" = model default / auto
+        "threads": 4,
+        "greedy": False,
+        # --- input / paste (Handy names & defaults) ---------------------
+        "paste_method": "shift_insert",
+        "typing_tool": "auto",
+        "paste_delay_ms": 60,
+        "paste_delay_after_ms": 500,
+        "clipboard_handling": "dont_modify",
+        "auto_submit": False,
+        "auto_submit_key": "enter",
+        "append_trailing_space": False,
+        "external_script_path": "",
+        # --- app behaviour ----------------------------------------------
+        "start_hidden": False,
+        "show_tray": True,
+        "keep_recordings": False,
+        "history_limit": 10,
+        "history": [],
+    }
+
+
+class Settings:
+    """Thread-safe settings store backed by a JSON file."""
+
+    def __init__(self, path: str | Path | None = None):
+        self.path = Path(path) if path is not None else settings_path()
+        self._lock = threading.RLock()
+        self._data = default_settings()
+        self.load()
+
+    # ------------------------------------------------------------------ io
+    def load(self) -> None:
+        with self._lock:
+            data = default_settings()
+            try:
+                raw = json.loads(self.path.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                raw = None
+            if isinstance(raw, dict):
+                for key, value in raw.items():
+                    if key in data:
+                        data[key] = value
+            # Basic type repair so a hand-edited file cannot crash the app.
+            for key, default in default_settings().items():
+                if isinstance(default, bool) and not isinstance(data[key], bool):
+                    data[key] = default
+                elif isinstance(default, int):
+                    if isinstance(data[key], bool) or not isinstance(data[key], (int, float)):
+                        data[key] = default
+                    else:
+                        data[key] = int(data[key])
+                elif isinstance(default, list) and not isinstance(data[key], list):
+                    data[key] = default
+                elif isinstance(default, str) and not isinstance(data[key], str):
+                    data[key] = default
+            self._data = data
+
+    def save(self) -> None:
+        with self._lock:
+            self.path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+            payload = json.dumps(self._data, indent=2, ensure_ascii=False) + "\n"
+            fd, tmp = tempfile.mkstemp(prefix=".settings-", dir=str(self.path.parent))
+            try:
+                with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                    fh.write(payload)
+                os.replace(tmp, self.path)
+            except BaseException:
+                try:
+                    os.unlink(tmp)
+                except OSError:
+                    pass
+                raise
+
+    # --------------------------------------------------------------- access
+    def get(self, key: str):
+        with self._lock:
+            return copy.deepcopy(self._data[key])
+
+    def set(self, key: str, value, *, save: bool = True) -> None:
+        if key not in self._data:
+            raise KeyError(key)
+        with self._lock:
+            if self._data[key] == value:
+                return
+            self._data[key] = copy.deepcopy(value)
+            if save:
+                self.save()
+
+    def update(self, values: dict, *, save: bool = True) -> None:
+        with self._lock:
+            changed = False
+            for key, value in values.items():
+                if key not in self._data:
+                    raise KeyError(key)
+                if self._data[key] != value:
+                    self._data[key] = copy.deepcopy(value)
+                    changed = True
+            if changed and save:
+                self.save()
+
+    def snapshot(self) -> dict:
+        with self._lock:
+            return copy.deepcopy(self._data)
+
+    def reset(self) -> None:
+        with self._lock:
+            self._data = default_settings()
+            self.save()
+
+    # -------------------------------------------------------------- history
+    def add_history(self, text: str, *, model: str = "", duration: float = 0.0) -> None:
+        text = text.strip()
+        if not text:
+            return
+        with self._lock:
+            limit = max(1, int(self._data.get("history_limit") or 10))
+            history = [h for h in self._data.get("history", []) if isinstance(h, dict)]
+            history.insert(
+                0,
+                {
+                    "text": text,
+                    "ts": time.time(),
+                    "model": model,
+                    "duration": round(float(duration), 2),
+                },
+            )
+            self._data["history"] = history[:limit]
+            self.save()
+
+    def clear_history(self) -> None:
+        with self._lock:
+            self._data["history"] = []
+            self.save()
+
+    # ----------------------------------------------------- model bookkeeping
+    def add_imported_model(self, path: str) -> None:
+        with self._lock:
+            path = str(Path(path).expanduser().resolve())
+            imported = list(self._data.get("imported_models", []))
+            if path not in imported:
+                imported.append(path)
+            hidden = [p for p in self._data.get("hidden_models", []) if p != path]
+            self._data["imported_models"] = imported
+            self._data["hidden_models"] = hidden
+            self.save()
+
+    def hide_model(self, path: str) -> None:
+        with self._lock:
+            path = str(Path(path).expanduser().resolve())
+            hidden = list(self._data.get("hidden_models", []))
+            if path not in hidden:
+                hidden.append(path)
+            self._data["hidden_models"] = hidden
+            self.save()
+
+    def paste_settings(self) -> dict:
+        """Only the keys the paste worker needs."""
+        with self._lock:
+            keys = (
+                "paste_method",
+                "typing_tool",
+                "paste_delay_ms",
+                "paste_delay_after_ms",
+                "clipboard_handling",
+                "auto_submit",
+                "auto_submit_key",
+                "append_trailing_space",
+                "external_script_path",
+            )
+            return {k: copy.deepcopy(self._data[k]) for k in keys}

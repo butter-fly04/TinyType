@@ -1,0 +1,72 @@
+# TinyType — plan & work log
+
+Voice typing app for Linux (X11 + Wayland), modelled on [Handy](https://github.com/cjpais/Handy).
+Press a shortcut, speak, and the transcript is typed/pasted into the focused app.
+
+## Decisions
+
+- **Python 3 + PySide6 (Qt Widgets)** — the existing venv already ships PySide6, `tinyasr`,
+  `sherpa_onnx`, `PyAudio`, `av` and `numpy`. A basic native Qt Widgets UI is the v1 target.
+- **ASR backends**
+  - TinyASR `.tzf` / `.tzf.gz` models through the `tinyasr` package
+    (`Model(path, vad=..., offline=True, threads=N)` + `transcribe(wav)`).
+  - Sherpa ONNX Zipformer (offline + streaming transducer) and Whisper, ported from
+    `Local-ASR/asr_models.py`, `asr_worker.py` and `transcribe_bangla.py`.
+  - `assets/silero_vad.onnx` is bundled so TinyASR works without pointing at Local-ASR.
+- **Linux text input & clipboard** — direct port of Handy's Linux implementation
+  (`src-tauri/src/clipboard.rs`, `primary_selection.rs`, `input.rs`), fetched from
+  `cjpais/Handy` main on 2026-12-28. Reference copy kept in `/tmp/opencode/handy-src`
+  (not committed; links below).
+- **Shortcuts (Wayland)** — Handy's Wayland model: the desktop environment owns the key
+  binding. It runs `tinytype --toggle-transcription` / `--cancel` (or `pkill -USR2 -n tinytype`).
+  A single-instance Unix socket forwards those flags to the running app. This is exactly what
+  Handy documents for KDE/GNOME/Sway/Hyprland because Wayland has no global key grab.
+- **State**: recording is done with `arecord` (16 kHz mono S16_LE), like Local-ASR.
+  Transcription runs in a worker thread after recording stops; no live overlay yet.
+
+## Handy reference map
+
+| Handy file | TinyType port |
+| --- | --- |
+| `src-tauri/src/clipboard.rs` (`try_send_key_combo_linux`, `try_direct_typing_linux`, `type_text_via_*`, `send_key_combo_via_*`, `paste_via_clipboard`, `paste_as_configured`, ydotool syntax detection) | `tinytype/paste.py` |
+| `src-tauri/src/primary_selection.rs` | `tinytype/paste.py` (`WaylandClipboard` primary helpers) |
+| `src-tauri/src/input.rs` (`send_paste_*`, `send_return_key`) | `tinytype/paste.py` (tool-based; no enigo) |
+| `src-tauri/src/utils.rs` (`is_wayland`, `is_kde_wayland`, `is_gnome_wayland`) | `tinytype/paste.py` |
+| `src-tauri/src/signal_handle.rs` (SIGUSR2 only on Linux) | `tinytype/app.py` + `tinytype/single_instance.py` |
+| `src-tauri/src/cli.rs` / `lib.rs` single-instance forwarding | `tinytype/cli.py` + `tinytype/single_instance.py` |
+| `src-tauri/src/settings.rs` paste/clipboard defaults | `tinytype/config.py` |
+
+Defaults copied from Handy: Linux paste method `shift_insert`, paste delay before 60 ms,
+delay after 500 ms (Linux), clipboard handling `dont_modify`, no trailing space, no auto-submit.
+Known gap: Handy falls back to `enigo` for key injection when no native tool is available,
+and has a receipt-sequenced "reliable paste" for macOS/Windows only. TinyType has no enigo
+equivalent, so on KDE Wayland it needs `kwtype` (Direct typing) or `dotool`/`ydotool`
+(clipboard paste). See "Tooling notes" below.
+
+## Milestones
+
+- [ ] **M1 Scaffold & settings** — git repo, plan, `pyproject.toml`, `config.py`, tests.
+- [ ] **M2 Handy paste/clipboard port** — `paste.py` + unit tests (order of operations, restore on
+      failure, primary selection only for Shift+Insert, tool fallback chains, ydotool syntax).
+- [ ] **M3 Single instance, CLI, signals** — Unix socket forwarding, SIGUSR2, `--toggle-transcription`,
+      `--cancel`, `--start-hidden`, `--no-tray`, `--transcribe-file`, `--version`; tests.
+- [ ] **M4 Audio + ASR engines** — `audio.py` (arecord), `models.py` + `recognizer.py` (TinyASR,
+      Sherpa zipformer offline/streaming, Whisper) ported from Local-ASR; tests/smoke runs.
+- [ ] **M5 Qt Widgets UI + tray** — status/control header, tabs (Model, Paste & Input, Shortcut,
+      History, Diagnostics), tray menu, settings persistence, state machine; offscreen smoke tests.
+- [ ] **M6 Wire up, docs, manual verification** — README (KDE/GNOME shortcut setup, tool
+      requirements), end-to-end checks with real models, notes on anything skipped.
+
+## Tooling notes / known gaps (updated as we go)
+
+- **KDE Wayland key injection (host environment on 2026-12-28)**: `wl-copy`/`wl-paste` are
+  installed, but `kwtype`, `wtype`, `dotool`, `ydotool`, `xdotool` are not. Handy's clipboard
+  paste needs one of `dotool`/`ydotool` on KDE Wayland; Direct typing works with `kwtype`.
+  - `kwtype` (Sporif/KWtype, MIT) needs Qt6 + KWaylandClient + xkbcommon + meson. Host lacks
+    Qt6/KWayland dev; the `localhost/lumaplay-build:fedora44` podman image has Qt6 + g++ but not
+    `KWaylandClient`/meson, and package installs inside the container timed out. Deferred.
+  - `ydotool` needs root to install, a running `ydotoold` and `/dev/uinput` access (`input` group).
+- Handy's clipboard-image restore is approximated with generic MIME snapshot/restore via
+  `wl-paste`/`wl-copy` on Wayland and `QMimeData` on X11.
+- Not implemented (deliberately, v1): live streaming preview/overlay, sound feedback, push-to-talk
+  key hold via global hook, LLM post-processing, model downloads, autostart toggle.

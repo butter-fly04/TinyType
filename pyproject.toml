@@ -1,0 +1,32 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "tinytype"
+version = "0.1.0"
+description = "Offline voice typing for Linux with TinyASR and Sherpa ONNX models"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+    "PySide6>=6.6",
+    "tinyasr>=0.2.0",
+    "numpy>=1.26",
+]
+
+[project.optional-dependencies]
+# Sherpa ONNX backends (Zipformer transducer, Whisper)
+sherpa = ["sherpa-onnx>=1.10"]
+dev = ["pytest>=8"]
+
+[project.scripts]
+tinytype = "tinytype.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["tinytype*"]
+
+[tool.setuptools.package-data]
+tinytype = ["assets/*.onnx", "assets/*.svg"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
