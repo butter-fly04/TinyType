@@ -1,0 +1,627 @@
+"""Qt application shell: controller state machine, tray, single instance."""
+
+from __future__ import annotations
+
+import ctypes
+import logging
+import queue
+import signal
+import sys
+import threading
+import time
+from pathlib import Path
+
+from PySide6.QtCore import QObject, QTimer, Signal
+from PySide6.QtGui import QIcon
+from PySide6.QtWidgets import QApplication, QMenu, QSystemTrayIcon
+
+from . import audio, models, paste
+from .config import APP_NAME, VERSION, Settings
+from .qt_clipboard import QtClipboard, QtClipboardBridge
+from .recognizer import RecognizerEngine
+from .single_instance import CommandServer, send_command
+from .ui import icons
+
+log = logging.getLogger("tinytype.app")
+
+IDLE = "idle"
+RECORDING = "recording"
+TRANSCRIBING = "transcribing"
+
+_METHOD_LABELS = {
+    "shift_insert": "Shift+Insert",
+    "ctrl_v": "Ctrl+V",
+    "ctrl_shift_v": "Ctrl+Shift+V",
+    "direct": "Direct typing",
+    "external_script": "External script",
+    "none": "no paste",
+}
+
+
+def set_process_name(name: str = "tinytype") -> None:
+    """Set /proc/self/comm so ``pkill -USR2 -n tinytype`` can find the app.
+
+    Handy documents that shortcut; a Python process is otherwise named
+    ``python3`` and would never match.
+    """
+    try:
+        libc = ctypes.CDLL(None, use_errno=True)
+        PR_SET_NAME = 15
+        libc.prctl(PR_SET_NAME, ctypes.c_char_p(name.encode("utf-8")[:15]), 0, 0, 0)
+    except Exception:  # noqa: BLE001 - best effort only
+        pass
+
+
+class Controller(QObject):
+    """Owns recording/transcription state and talks to the UI via signals."""
+
+    state_changed = Signal(str, str)  # state, human status message
+    recording_progress = Signal(float, float)  # level 0..1, seconds
+    transcript_ready = Signal(str)
+    history_changed = Signal()
+    models_changed = Signal(list)
+    selection_changed = Signal(object)  # selected model dict or None
+    notification = Signal(str, str, bool)  # title, message, is_error
+    show_window_requested = Signal()
+    quit_requested = Signal()
+    job_finished = Signal(object)
+
+    def __init__(
+        self,
+        settings: Settings,
+        *,
+        engine: RecognizerEngine | None = None,
+        clipboard=None,
+        recorder_factory=None,
+        paste_func=None,
+        enable_timers: bool = True,
+        parent: QObject | None = None,
+    ):
+        super().__init__(parent)
+        self.settings = settings
+        self.engine = engine if engine is not None else RecognizerEngine()
+        self.clipboard = clipboard
+        self.recorder_factory = recorder_factory or audio.Recorder
+        self.paste_func = paste_func or paste.paste
+        self._enable_timers = enable_timers
+
+        self.state = IDLE
+        self.status = "Ready"
+        self.models: list[dict] = []
+        self.recorder = None
+        self.current_job_id = 0
+        self._job_counter = 0
+        self._cancel_event: threading.Event | None = None
+        self._current_audio: Path | None = None
+
+        self.command_queue: queue.Queue[list[str]] = queue.Queue()
+
+        self._timer = QTimer(self)
+        self._timer.setInterval(100)
+        self._timer.timeout.connect(self.recording_tick)
+
+        self.job_finished.connect(self._on_job_finished)
+        self.refresh_models()
+        if self.selected_model() is None:
+            self.status = "Ready — select a model in the Model tab"
+
+    # ---------------------------------------------------------------- models
+    def refresh_models(self) -> list[dict]:
+        self.models = models.load_models(
+            self.settings.get("scan_dirs"),
+            self.settings.get("imported_models"),
+            self.settings.get("hidden_models"),
+        )
+        self.models_changed.emit(list(self.models))
+        self.selection_changed.emit(self.selected_model())
+        return self.models
+
+    def selected_model(self) -> dict | None:
+        path = self.settings.get("model_path")
+        if not path:
+            return None
+        target = str(Path(path).expanduser().resolve())
+        for model in self.models:
+            if model["path"] == target:
+                return model
+        info = models.detect_model(path)
+        return info
+
+    def select_model(self, path: str | None) -> None:
+        path = str(Path(path).expanduser().resolve()) if path else ""
+        self.settings.set("model_path", path)
+        self.selection_changed.emit(self.selected_model())
+
+    def import_model(self, path: str) -> list[dict]:
+        p = Path(path).expanduser()
+        if not p.exists():
+            raise ValueError(f"Path does not exist: {path}")
+        found = models.iter_models_in(p)
+        if not found:
+            raise ValueError(f"No supported model found at {path}")
+        self.settings.add_imported_model(str(p))
+        self.refresh_models()
+        if len(found) == 1:
+            self.select_model(found[0]["path"])
+        return found
+
+    def hide_model(self, path: str) -> None:
+        target = str(Path(path).expanduser().resolve())
+        self.settings.hide_model(target)
+        if self.settings.get("model_path") == target:
+            self.settings.set("model_path", "")
+        self.refresh_models()
+
+    def set_setting(self, key: str, value) -> None:
+        self.settings.set(key, value)
+        if key == "model_path":
+            self.selection_changed.emit(self.selected_model())
+
+    # ------------------------------------------------------------ state flow
+    def toggle(self) -> None:
+        if self.state == IDLE:
+            self.start_recording()
+        elif self.state == RECORDING:
+            self.stop_recording()
+        else:
+            log.info("Toggle ignored while %s", self.state)
+
+    def start_recording(self) -> bool:
+        if self.state != IDLE:
+            return False
+        if self.selected_model() is None:
+            msg = "No model selected. Open the Model tab to choose or import one."
+            self._set_idle(msg)
+            self.notification.emit("TinyType", msg, True)
+            return False
+        try:
+            recorder = self.recorder_factory()
+            recorder.start()
+        except Exception as exc:  # noqa: BLE001
+            msg = f"Could not start recording: {exc}"
+            log.warning(msg)
+            self._set_idle(msg)
+            self.notification.emit("TinyType", msg, True)
+            return False
+        self.recorder = recorder
+        self.state = RECORDING
+        log.info("Recording started")
+        if self._enable_timers:
+            self._timer.start()
+        self.status = "Recording… press the shortcut again to stop"
+        self.state_changed.emit(RECORDING, self.status)
+        self.recording_progress.emit(0.0, 0.0)
+        return True
+
+    def stop_recording(self) -> None:
+        if self.state != RECORDING:
+            return
+        self._timer.stop()
+        recorder, self.recorder = self.recorder, None
+        if recorder is None:
+            self._set_idle("Cancelled")
+            return
+        pcm, err = recorder.stop()
+        if err and not pcm:
+            msg = f"Recording failed: {err}"
+            self._set_idle(msg)
+            self.notification.emit("TinyType", msg, True)
+            return
+        if len(pcm) < audio.MIN_SPEECH_BYTES:
+            self._set_idle("Recording too short — nothing transcribed")
+            return
+        if err:
+            log.warning("arecord reported: %s", err)
+
+        model = self.selected_model()
+        if model is None:
+            msg = "No model selected. Open the Model tab to choose or import one."
+            self._set_idle(msg)
+            self.notification.emit("TinyType", msg, True)
+            return
+        try:
+            wav_path = self._new_recording_path()
+            audio.write_wav(wav_path, pcm)
+        except Exception as exc:  # noqa: BLE001
+            msg = f"Could not save recording: {exc}"
+            self._set_idle(msg)
+            self.notification.emit("TinyType", msg, True)
+            return
+
+        self._job_counter += 1
+        job_id = self._job_counter
+        self.current_job_id = job_id
+        cancel_event = threading.Event()
+        self._cancel_event = cancel_event
+        self._current_audio = wav_path
+        self.state = TRANSCRIBING
+        self.status = "Transcribing…"
+        duration = audio.pcm_duration(pcm)
+        log.info("Recording stopped (%.1f s); transcribing with %s", duration, model.get("display_name") or model.get("name"))
+        self.state_changed.emit(TRANSCRIBING, self.status)
+
+        worker = threading.Thread(
+            target=self._run_job,
+            args=(job_id, model, wav_path, duration, cancel_event),
+            name="tinytype-transcribe",
+            daemon=True,
+        )
+        worker.start()
+
+    @staticmethod
+    def _new_recording_path() -> Path:
+        directory = audio.recordings_dir()
+        directory.mkdir(parents=True, exist_ok=True, mode=0o700)
+        return directory / f"tinytype-{time.time_ns()}.wav"
+
+    def _run_job(
+        self,
+        job_id: int,
+        model: dict,
+        wav_path: Path,
+        duration: float,
+        cancel_event: threading.Event,
+    ) -> None:
+        result: dict = {"job_id": job_id, "audio_path": str(wav_path), "model": model}
+        try:
+            language = str(self.settings.get("language") or "")
+            greedy = bool(self.settings.get("greedy"))
+            threads = max(1, int(self.settings.get("threads") or 4))
+
+            def on_status(message: str) -> None:
+                if not cancel_event.is_set():
+                    text = message if message.endswith("…") else f"{message}…"
+                    self.status = text
+                    self.state_changed.emit(TRANSCRIBING, text)
+
+            text = self.engine.transcribe(
+                model,
+                wav_path,
+                language=language,
+                greedy=greedy,
+                threads=threads,
+                on_status=on_status,
+            )
+        except Exception as exc:  # noqa: BLE001
+            log.warning("Transcription failed: %s", exc)
+            result["error"] = str(exc)
+            self.job_finished.emit(result)
+            return
+
+        if cancel_event.is_set():
+            result["cancelled"] = True
+            self.job_finished.emit(result)
+            return
+
+        text = (text or "").strip()
+        result["text"] = text
+        if not text:
+            result["note"] = "No speech detected"
+            self.job_finished.emit(result)
+            return
+
+        self.settings.add_history(
+            text,
+            model=model.get("display_name") or model.get("name", ""),
+            duration=duration,
+        )
+        self.history_changed.emit()
+
+        paste_settings = self.settings.paste_settings()
+        try:
+            pr = self.paste_func(text, paste_settings, self.clipboard)
+            result["paste"] = {
+                "status": pr.status,
+                "method": pr.method,
+                "tool": pr.tool,
+                "error": pr.error,
+                "warning": pr.warning,
+            }
+        except Exception as exc:  # noqa: BLE001
+            result["paste"] = {
+                "status": "failed",
+                "method": paste_settings.get("paste_method"),
+                "error": str(exc),
+            }
+        self.job_finished.emit(result)
+
+    def _on_job_finished(self, result: dict) -> None:
+        audio_path = result.get("audio_path")
+        if audio_path and not self.settings.get("keep_recordings"):
+            try:
+                Path(audio_path).unlink(missing_ok=True)
+            except OSError:
+                pass
+        self._current_audio = None
+        if result.get("job_id") != self.current_job_id:
+            return
+        self._cancel_event = None
+
+        if result.get("cancelled"):
+            self._set_idle("Cancelled")
+            return
+        if result.get("error"):
+            msg = f"Transcription failed: {result['error']}"
+            log.warning(msg)
+            self._set_idle(msg)
+            self.notification.emit("TinyType", msg, True)
+            return
+        text = result.get("text") or ""
+        if not text:
+            self._set_idle(result.get("note") or "No speech detected")
+            return
+
+        self.transcript_ready.emit(text)
+        paste_info = result.get("paste") or {}
+        pstatus = paste_info.get("status")
+        method_label = _METHOD_LABELS.get(paste_info.get("method") or "", paste_info.get("method") or "")
+        if pstatus == "pasted":
+            tool = paste_info.get("tool")
+            status = f"Pasted ({method_label} via {tool})" if tool else f"Pasted ({method_label})"
+            if paste_info.get("warning"):
+                status += f" — {paste_info['warning']}"
+            self._set_idle(status)
+        elif pstatus == "skipped":
+            self._set_idle("Transcribed — paste skipped")
+        elif pstatus == "failed":
+            msg = f"Transcribed, but paste failed: {paste_info.get('error')}"
+            log.warning(msg)
+            self._set_idle(msg)
+            self.notification.emit("TinyType", msg, True)
+        else:
+            self._set_idle("Transcribed")
+
+    def cancel(self) -> None:
+        if self.state == RECORDING:
+            log.info("Recording cancelled")
+            self._timer.stop()
+            recorder, self.recorder = self.recorder, None
+            if recorder is not None:
+                try:
+                    recorder.stop()
+                except Exception as exc:  # noqa: BLE001
+                    log.warning("Error stopping recorder during cancel: %s", exc)
+            self._set_idle("Cancelled")
+        elif self.state == TRANSCRIBING:
+            if self._cancel_event is not None:
+                log.info("Transcription cancel requested")
+                self._cancel_event.set()
+                self.status = "Cancelling…"
+                self.state_changed.emit(TRANSCRIBING, self.status)
+        else:
+            log.debug("Cancel ignored while idle")
+
+    def _set_idle(self, status: str) -> None:
+        self._timer.stop()
+        self.state = IDLE
+        self.status = status
+        self.state_changed.emit(IDLE, status)
+
+    def recording_tick(self) -> None:
+        if self.state != RECORDING or self.recorder is None:
+            return
+        error = self.recorder.check_exited()
+        if error:
+            recorder, self.recorder = self.recorder, None
+            try:
+                recorder.stop()
+            except Exception as exc:  # noqa: BLE001
+                log.warning("Error cleaning up failed recorder: %s", exc)
+            msg = f"Recording failed: {error}"
+            log.warning(msg)
+            self._set_idle(msg)
+            self.notification.emit("TinyType", msg, True)
+            return
+        duration = self.recorder.duration
+        self.recording_progress.emit(self.recorder.level, duration)
+        if duration >= audio.MAX_RECORDING_SECONDS:
+            log.info("Recording hit %.0f s limit; stopping", audio.MAX_RECORDING_SECONDS)
+            self.stop_recording()
+
+    # --------------------------------------------------------------- commands
+    def handle_command(self, argv: list[str]) -> None:
+        for arg in argv:
+            if arg == "--toggle-transcription":
+                self.toggle()
+            elif arg == "--cancel":
+                self.cancel()
+            elif arg == "--show":
+                self.show_window_requested.emit()
+            elif arg == "--quit":
+                self.quit_requested.emit()
+
+    def shutdown(self) -> None:
+        self._timer.stop()
+        if self.recorder is not None:
+            try:
+                self.recorder.stop()
+            except Exception:  # noqa: BLE001
+                pass
+            self.recorder = None
+        if self._cancel_event is not None:
+            self._cancel_event.set()
+
+
+# --------------------------------------------------------------------------
+# GUI entry point
+# --------------------------------------------------------------------------
+
+
+def _make_clipboard() -> tuple[object, QtClipboardBridge | None]:
+    if paste.is_wayland():
+        return paste.WaylandClipboard(), None
+    bridge = QtClipboardBridge()
+    return QtClipboard(bridge), bridge
+
+
+def run_gui(args) -> int:
+    set_process_name("tinytype")
+    qapp = QApplication.instance()
+    if qapp is None:
+        qapp = QApplication(sys.argv[:1])
+    qapp.setApplicationName(APP_NAME)
+    qapp.setApplicationDisplayName("TinyType")
+    qapp.setOrganizationName("TinyType")
+    qapp.setDesktopFileName("tinytype")
+    app_icon = icons.app_icon()
+    qapp.setWindowIcon(app_icon)
+
+    from .ui.main_window import MainWindow
+
+    settings = Settings()
+    clipboard, bridge = _make_clipboard()
+    controller = Controller(settings=settings, clipboard=clipboard)
+
+    tray_ok = (
+        not getattr(args, "no_tray", False)
+        and settings.get("show_tray")
+        and QSystemTrayIcon.isSystemTrayAvailable()
+    )
+    window = MainWindow(controller, tray_available=tray_ok)
+    window.setWindowIcon(app_icon)
+
+    # --- single instance --------------------------------------------------
+    server = CommandServer(controller.command_queue.put)
+    if not server.start():
+        forward: list[str] = []
+        if getattr(args, "toggle_transcription", False):
+            forward.append("--toggle-transcription")
+        if getattr(args, "cancel", False):
+            forward.append("--cancel")
+        if not forward:
+            forward = ["--show"]
+        send_command(forward)
+        if bridge is not None:
+            bridge.stop()
+        return 0
+
+    # --- signal handling --------------------------------------------------
+    def _usr2(_signum, _frame):
+        controller.command_queue.put(["--toggle-transcription"])
+
+    def _sigint(_signum, _frame):
+        controller.command_queue.put(["--quit"])
+
+    old_handlers = {}
+    if threading.current_thread() is threading.main_thread():
+        for sig, handler in (
+            (getattr(signal, "SIGUSR2", None), _usr2),
+            (signal.SIGINT, _sigint),
+            (getattr(signal, "SIGTERM", None), _sigint),
+        ):
+            if sig is not None:
+                try:
+                    old_handlers[sig] = signal.signal(sig, handler)
+                except (OSError, ValueError):
+                    pass
+
+    # --- tray -------------------------------------------------------------
+    tray = None
+    toggle_action = cancel_action = None
+    if tray_ok:
+        tray = QSystemTrayIcon(icons.tray_icon(False), qapp)
+        tray.setToolTip("TinyType")
+        menu = QMenu()
+        show_action = menu.addAction("Show TinyType")
+        show_action.triggered.connect(window.show_and_raise)
+        toggle_action = menu.addAction("Start Recording")
+        toggle_action.triggered.connect(controller.toggle)
+        cancel_action = menu.addAction("Cancel")
+        cancel_action.triggered.connect(controller.cancel)
+        cancel_action.setEnabled(False)
+        menu.addSeparator()
+        quit_action = menu.addAction("Quit")
+        quit_action.triggered.connect(qapp.quit)
+        tray.setContextMenu(menu)
+
+        def on_tray_activated(reason):
+            if reason in (
+                QSystemTrayIcon.ActivationReason.Trigger,
+                QSystemTrayIcon.ActivationReason.DoubleClick,
+            ):
+                window.show_and_raise()
+
+        tray.activated.connect(on_tray_activated)
+        tray.show()
+
+        def on_state(state: str, status: str) -> None:
+            tray.setIcon(icons.tray_icon(state == RECORDING))
+            tray.setToolTip(f"TinyType — {status}")
+            if toggle_action is not None:
+                toggle_action.setText(
+                    {
+                        IDLE: "Start Recording",
+                        RECORDING: "Stop & Transcribe",
+                        TRANSCRIBING: "Transcribing…",
+                    }.get(state, "Toggle")
+                )
+                toggle_action.setEnabled(state != TRANSCRIBING)
+            if cancel_action is not None:
+                cancel_action.setEnabled(state != IDLE)
+
+        controller.state_changed.connect(on_state)
+
+        def on_notification(title: str, message: str, is_error: bool) -> None:
+            icon = (
+                QSystemTrayIcon.MessageIcon.Warning
+                if is_error
+                else QSystemTrayIcon.MessageIcon.Information
+            )
+            tray.showMessage(title, message, icon, 4000)
+
+        controller.notification.connect(on_notification)
+
+    controller.show_window_requested.connect(window.show_and_raise)
+    controller.quit_requested.connect(qapp.quit)
+
+    # --- command pump -----------------------------------------------------
+    poll_timer = QTimer()
+    poll_timer.setInterval(50)
+
+    def pump_commands() -> None:
+        for _ in range(32):
+            try:
+                argv = controller.command_queue.get_nowait()
+            except queue.Empty:
+                break
+            controller.handle_command(argv)
+
+    poll_timer.timeout.connect(pump_commands)
+    poll_timer.start()
+
+    if getattr(args, "toggle_transcription", False):
+        controller.command_queue.put(["--toggle-transcription"])
+
+    # Startup status reflects the real state (e.g. "select a model").
+    controller.state_changed.emit(controller.state, controller.status)
+
+    hidden = bool(
+        (getattr(args, "start_hidden", False) or settings.get("start_hidden")) and tray_ok
+    )
+    if not hidden:
+        window.show()
+    elif tray is not None:
+        tray.showMessage(
+            "TinyType",
+            "TinyType started hidden. Use the tray icon or your shortcut to record.",
+            QSystemTrayIcon.MessageIcon.Information,
+            3000,
+        )
+
+    def cleanup() -> None:
+        poll_timer.stop()
+        controller.shutdown()
+        server.stop()
+        if tray is not None:
+            tray.hide()
+        if bridge is not None:
+            bridge.stop()
+        for sig, handler in old_handlers.items():
+            try:
+                signal.signal(sig, handler)
+            except (OSError, ValueError):
+                pass
+
+    qapp.aboutToQuit.connect(cleanup)
+    log.info("TinyType %s started (wayland=%s)", VERSION, paste.is_wayland())
+    return int(qapp.exec())
