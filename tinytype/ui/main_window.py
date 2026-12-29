@@ -13,8 +13,8 @@ import threading
 import time
 from pathlib import Path
 
-from PySide6.QtCore import QEvent, Qt, QTimer
-from PySide6.QtGui import QBrush, QColor, QFont, QFontDatabase, QGuiApplication
+from PySide6.QtCore import QEvent, QRect, Qt, QTimer
+from PySide6.QtGui import QColor, QFont, QFontDatabase, QGuiApplication
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QApplication,
@@ -33,6 +33,8 @@ from PySide6.QtWidgets import (
     QPushButton,
     QSizePolicy,
     QSpinBox,
+    QStyleOptionViewItem,
+    QStyledItemDelegate,
     QTableWidget,
     QTableWidgetItem,
     QTextBrowser,
@@ -44,6 +46,7 @@ from .. import audio, downloads, models, paste
 from ..config import (
     AUTO_SUBMIT_KEYS,
     CLIPBOARD_HANDLING,
+    MODEL_UNLOAD_TIMEOUTS,
     PASTE_METHODS,
     SHORTCUT_ACTIVATIONS,
     TYPING_TOOLS,
@@ -55,9 +58,19 @@ from ..app import IDLE, RECORDING, TRANSCRIBING, Controller
 from ..x11 import ShortcutError, parse_shortcut
 from . import icons
 from .sidebar import SidebarNav
-from .theme import ACCENT, MUTED, WASH_HOVER, apply_theme
+from .theme import ACCENT, ACCENT_WASH, ALT_BG, BG, MUTED, TEXT, WASH_HOVER, apply_theme
 
 log = logging.getLogger(__name__)
+
+_UNLOAD_TIMEOUT_LABELS = {
+    "never": "Never",
+    "immediately": "Immediately",
+    "min2": "After 2 minutes",
+    "min5": "After 5 minutes",
+    "min10": "After 10 minutes",
+    "min15": "After 15 minutes",
+    "hour1": "After 1 hour",
+}
 
 _METHOD_LABELS = {
     "shift_insert": "Shift+Insert",
@@ -236,6 +249,64 @@ def _tune_table(table: QTableWidget) -> None:
     table.setAlternatingRowColors(True)
 
 
+class _HoverRowDelegate(QStyledItemDelegate):
+    """Paint model rows with a full-width hover/selection background.
+
+    Qt's item ``:hover`` style only reaches the cell directly under the
+    pointer and the stylesheet style paints the row background over a
+    ``BackgroundRole`` fill.  Painting each cell explicitly keeps the hover
+    and selection colours continuous across all four columns.
+    """
+
+    def __init__(self, table: QTableWidget, tab: "ModelTab"):
+        super().__init__(table)
+        self._table = table
+        self._tab = tab
+
+    def paint(self, painter, option, index):
+        table = self._table
+        tab = self._tab
+        row = index.row()
+        if row >= len(tab._table_rows) or tab._table_rows[row] is None:
+            return
+        opt = QStyleOptionViewItem(option)
+        self.initStyleOption(opt, index)
+        selected = row == table.currentRow()
+        hovered = row == tab._hover_row and not selected
+        if selected:
+            background = ACCENT_WASH
+        elif hovered:
+            background = WASH_HOVER
+        elif row % 2:
+            background = ALT_BG
+        else:
+            background = BG
+        painter.save()
+        painter.fillRect(opt.rect, QColor(background))
+        rect = opt.rect.adjusted(8, 0, -8, 0)
+        if not opt.icon.isNull():
+            icon_size = 16
+            icon_rect = QRect(
+                rect.left(),
+                rect.center().y() - icon_size // 2,
+                icon_size,
+                icon_size,
+            )
+            opt.icon.paint(painter, icon_rect)
+            rect.setLeft(rect.left() + icon_size + 6)
+        painter.setPen(QColor(TEXT))
+        painter.setFont(opt.font)
+        text = opt.fontMetrics.elidedText(
+            opt.text, Qt.TextElideMode.ElideRight, max(0, rect.width())
+        )
+        painter.drawText(
+            rect,
+            int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter),
+            text,
+        )
+        painter.restore()
+
+
 # ==========================================================================
 # Model tab
 # ==========================================================================
@@ -272,8 +343,8 @@ class ModelTab(QWidget):
 
         layout = _page_layout(self)
         intro = _muted_label(
-            "Choose the model TinyType uses. Models are loaded on first use and kept "
-            "in memory between dictations."
+            "Choose the model TinyType uses. Models are loaded on first use and stay "
+            "in memory until unloaded or the idle timeout is reached."
         )
         layout.addWidget(intro)
 
@@ -336,6 +407,7 @@ class ModelTab(QWidget):
         table_layout.setSpacing(0)
 
         self.table = QTableWidget(0, 4)
+        self.table.setItemDelegate(_HoverRowDelegate(self.table, self))
         self.table.setHorizontalHeaderLabels(["Model", "Type", "Size", "Status"])
         self.table.verticalHeader().setVisible(False)
         self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
@@ -366,16 +438,35 @@ class ModelTab(QWidget):
         self.threads_spin = QSpinBox()
         self.threads_spin.setRange(1, 32)
         self.threads_spin.setMinimumWidth(140)
+        self.unload_timeout_combo = QComboBox()
+        self.unload_timeout_combo.setMinimumWidth(220)
+        for value in MODEL_UNLOAD_TIMEOUTS:
+            self.unload_timeout_combo.addItem(
+                _UNLOAD_TIMEOUT_LABELS.get(value, value), value
+            )
         self.greedy_check = QCheckBox("Greedy decoding (faster, slightly less accurate)")
         _add_setting_row(options_body, "Language", self.language_combo)
         _add_divider(options_body)
         _add_setting_row(options_body, "CPU threads", self.threads_spin)
+        _add_divider(options_body)
+        _add_setting_row(
+            options_body,
+            "Unload model",
+            self.unload_timeout_combo,
+            description=(
+                "Automatically free GPU/CPU memory when the model hasn't been "
+                "used for the specified time"
+            ),
+        )
         _add_divider(options_body)
         _add_checkbox_row(options_body, self.greedy_check)
         layout.addWidget(options_section)
 
         self.language_combo.currentIndexChanged.connect(self._on_language_changed)
         self.threads_spin.valueChanged.connect(self._on_threads_changed)
+        self.unload_timeout_combo.currentIndexChanged.connect(
+            self._on_unload_timeout_changed
+        )
         self.greedy_check.toggled.connect(self._on_greedy_changed)
 
         self._load_option_widgets()
@@ -389,6 +480,9 @@ class ModelTab(QWidget):
         self._loading = True
         try:
             self.threads_spin.setValue(max(1, min(32, int(self.controller.settings.get("threads") or 4))))
+            timeout = str(self.controller.settings.get("model_unload_timeout") or "min5")
+            idx = self.unload_timeout_combo.findData(timeout)
+            self.unload_timeout_combo.setCurrentIndex(idx if idx >= 0 else 0)
             self.greedy_check.setChecked(bool(self.controller.settings.get("greedy")))
         finally:
             self._loading = False
@@ -511,18 +605,9 @@ class ModelTab(QWidget):
             row = -1
         if row == self._hover_row:
             return
-        previous = self._hover_row
         self._hover_row = row
-        for target in {previous, row}:
-            if target < 0 or target >= len(self._table_rows):
-                continue
-            if self._table_rows[target] is None:
-                continue
-            brush = QBrush(QColor(WASH_HOVER)) if target == row else QBrush()
-            for column in range(self.table.columnCount()):
-                item = self.table.item(target, column)
-                if item is not None:
-                    item.setBackground(brush)
+        # The delegate paints the whole row; repaint only the affected cells.
+        self.table.viewport().update()
 
     def eventFilter(self, obj, event) -> bool:
         if obj is self.table.viewport():
@@ -961,6 +1046,13 @@ class ModelTab(QWidget):
         if self._loading:
             return
         self.controller.set_setting("threads", int(value))
+
+    def _on_unload_timeout_changed(self) -> None:
+        if self._loading:
+            return
+        value = self.unload_timeout_combo.currentData()
+        if value:
+            self.controller.set_setting("model_unload_timeout", str(value))
 
     def _on_greedy_changed(self, checked: bool) -> None:
         if self._loading:

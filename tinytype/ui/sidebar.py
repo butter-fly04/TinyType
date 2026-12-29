@@ -18,6 +18,7 @@ from PySide6.QtWidgets import (
 
 from ..config import VERSION
 from . import icons
+from .theme import ACCENT_INK
 
 
 def _paint_nav_glyph(painter: QPainter, name: str) -> None:
@@ -53,7 +54,7 @@ def _paint_nav_glyph(painter: QPainter, name: str) -> None:
 
 
 def nav_icon(name: str, *, active: bool = False) -> QIcon:
-    color = QColor("#211b2d" if active else "#d9d7d4")
+    color = QColor(ACCENT_INK if active else "#d9d7d4")
     logical = 18
     scale = 2
     pixmap = QPixmap(logical * scale, logical * scale)

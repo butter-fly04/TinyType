@@ -1,3 +1,4 @@
+import os
 import threading
 import time
 from pathlib import Path
@@ -6,7 +7,15 @@ from types import SimpleNamespace
 import pytest
 from PySide6.QtCore import QByteArray, QEvent, QMimeData, Qt
 from PySide6.QtGui import QGuiApplication, QMouseEvent, QPalette
-from PySide6.QtWidgets import QApplication, QComboBox, QFrame, QGroupBox, QLabel, QPushButton
+from PySide6.QtWidgets import (
+    QApplication,
+    QComboBox,
+    QFileDialog,
+    QFrame,
+    QGroupBox,
+    QLabel,
+    QPushButton,
+)
 
 from tinytype import app as app_module
 from tinytype import audio, downloads, models, paste
@@ -406,6 +415,84 @@ def test_controller_commands_and_model_bookkeeping(qapp, tmp_path):
     assert controller.state == IDLE and controller.status == "Cancelled"
 
 
+def test_controller_auto_unloads_model_after_idle_and_immediately(qapp, tmp_path):
+    from tinytype import config
+
+    model = make_tiny_model(tmp_path / "models")
+    settings = make_settings(tmp_path, str(model.resolve()))
+    controller, engine, recorder, pasted, clipboard = make_controller(
+        tmp_path, settings=settings
+    )
+    assert config.MODEL_UNLOAD_TIMEOUTS == (
+        "never",
+        "immediately",
+        "min2",
+        "min5",
+        "min10",
+        "min15",
+        "hour1",
+    )
+    assert settings.get("model_unload_timeout") == "min5"
+
+    # Timeout unload waits for the configured idle interval.
+    engine.loaded_model = "cached-model"
+    controller._model_last_activity = 100.0
+    assert controller.check_idle_unload(now=399.0) is False
+    assert engine.unloaded is False
+
+    # Recording/transcribing count as activity and never unload the model.
+    for busy in (RECORDING, TRANSCRIBING):
+        controller.state = busy
+        assert controller.check_idle_unload(now=1000.0) is False
+        assert engine.unloaded is False
+    controller.state = IDLE
+    assert controller.check_idle_unload(now=1299.0) is False
+    assert controller.check_idle_unload(now=1300.0) is True
+    assert engine.unloaded is True
+    assert engine.loaded_model is None
+
+    # Never keeps the model loaded no matter how long it is idle.
+    settings.set("model_unload_timeout", "never")
+    engine.unloaded = False
+    engine.loaded_model = "cached-model"
+    controller._model_last_activity = 0.0
+    assert controller.check_idle_unload(now=10**9) is False
+    assert engine.unloaded is False
+
+    # Immediately frees the model when the interaction finishes but keeps the
+    # status message from the transcription/paste.
+    settings.set("model_unload_timeout", "immediately")
+    engine.loaded_model = "cached-model"
+    controller._set_idle("Pasted (test)")
+    assert engine.unloaded is True
+    assert controller.status == "Pasted (test)"
+
+    # The GUI idle-unload timer polls every 10 seconds.
+    timer_controller = Controller(
+        settings,
+        engine=FakeEngine(),
+        clipboard=SimpleNamespace(),
+        recorder_factory=FakeRecorder,
+        paste_func=lambda *a, **k: None,
+        enable_timers=True,
+    )
+    try:
+        assert timer_controller._unload_timer.interval() == 10_000
+        assert timer_controller._unload_timer.isActive() is True
+    finally:
+        timer_controller.shutdown()
+
+
+def test_configure_platform_theme_enables_xdg_portal(monkeypatch):
+    monkeypatch.delenv("QT_QPA_PLATFORMTHEME", raising=False)
+    app_module._configure_platform_theme()
+    assert os.environ.get("QT_QPA_PLATFORMTHEME") == "xdgdesktopportal"
+
+    monkeypatch.setenv("QT_QPA_PLATFORMTHEME", "kde")
+    app_module._configure_platform_theme()
+    assert os.environ["QT_QPA_PLATFORMTHEME"] == "kde"
+
+
 def test_make_clipboard_chooses_backend_by_session(qapp, monkeypatch):
     monkeypatch.setattr(paste, "is_wayland", lambda: True)
     clip, bridge = app_module._make_clipboard()
@@ -753,6 +840,67 @@ def test_model_tab_selecting_row_updates_controller(qapp, tmp_path):
         window.close()
 
 
+def test_model_page_unload_timeout_setting(qapp, tmp_path):
+    model = make_tiny_model(tmp_path / "models")
+    settings = make_settings(tmp_path, str(model.resolve()))
+    controller, engine, recorder, pasted, clipboard = make_controller(
+        tmp_path, settings=settings
+    )
+    window = MainWindow(controller, tray_available=False)
+    try:
+        mt = window.model_tab
+        combo = mt.unload_timeout_combo
+        labels = [combo.itemText(i) for i in range(combo.count())]
+        assert labels == [
+            "Never",
+            "Immediately",
+            "After 2 minutes",
+            "After 5 minutes",
+            "After 10 minutes",
+            "After 15 minutes",
+            "After 1 hour",
+        ]
+        assert combo.currentData() == "min5"
+        combo.setCurrentIndex(combo.findData("min15"))
+        assert settings.get("model_unload_timeout") == "min15"
+
+        settings.set("model_unload_timeout", "immediately")
+        mt._load_option_widgets()
+        assert combo.currentData() == "immediately"
+        combo.setCurrentIndex(combo.findData("never"))
+        assert settings.get("model_unload_timeout") == "never"
+    finally:
+        window.close()
+
+
+def test_model_tab_import_uses_qt_file_dialog(qapp, tmp_path, monkeypatch):
+    model = make_tiny_model(tmp_path / "models")
+    settings = make_settings(tmp_path, str(model.resolve()))
+    controller, engine, recorder, pasted, clipboard = make_controller(
+        tmp_path, settings=settings
+    )
+    window = MainWindow(controller, tray_available=False)
+    try:
+        mt = window.model_tab
+        imported = []
+        monkeypatch.setattr(mt, "_do_import", imported.append)
+        monkeypatch.setattr(
+            QFileDialog,
+            "getOpenFileName",
+            lambda *args, **kwargs: (str(model), "TinyASR models (*.tzf)"),
+        )
+        monkeypatch.setattr(
+            QFileDialog,
+            "getExistingDirectory",
+            lambda *args, **kwargs: str(model.parent),
+        )
+        mt._import_file()
+        mt._import_folder()
+        assert imported == [str(model), str(model.parent)]
+    finally:
+        window.close()
+
+
 def test_model_table_fits_twelve_rows_and_has_not_installed_section(qapp, tmp_path):
     scan = tmp_path / "models"
     for i in range(8):
@@ -803,17 +951,31 @@ def test_model_table_fits_twelve_rows_and_has_not_installed_section(qapp, tmp_pa
             Qt.KeyboardModifier.NoModifier,
         )
         qapp.sendEvent(mt.table.viewport(), move)
+        qapp.processEvents()
         assert mt._hover_row == hover_row
-        hover_color = mt.table.item(hover_row, 0).background().color().name().lower()
-        assert hover_color == "#444240"
+
+        # The custom delegate paints the hover background across every column
+        # in the row, not just the cell under the pointer.
+        mt.table.viewport().repaint()
+        image = mt.table.viewport().grab().toImage()
+        hover_color = "#444240"
         for column in range(mt.table.columnCount()):
-            assert (
-                mt.table.item(hover_row, column).background().color().name().lower()
-                == hover_color
-            )
+            cell = mt.table.visualItemRect(mt.table.item(hover_row, column))
+            x = max(cell.left() + 2, cell.right() - 2)
+            y = cell.center().y()
+            assert image.pixelColor(x, y).name().lower() == hover_color
+
         qapp.sendEvent(mt.table.viewport(), QEvent(QEvent.Type.Leave))
+        qapp.processEvents()
         assert mt._hover_row == -1
-        assert mt.table.item(hover_row, 0).background().style() == Qt.BrushStyle.NoBrush
+        mt.table.viewport().repaint()
+        image = mt.table.viewport().grab().toImage()
+        cell = mt.table.visualItemRect(mt.table.item(hover_row, 0))
+        x = max(cell.left() + 2, cell.right() - 2)
+        assert image.pixelColor(x, cell.center().y()).name().lower() not in {
+            hover_color,
+            "#234d46",
+        }
         # The table fills the bordered models card edge-to-edge, like the old
         # download dialog's table filled its remaining space.
         table_holder = mt.table.parentWidget()
@@ -1563,14 +1725,14 @@ def test_main_window_tabs_at_top_and_status_controls_on_model_page(qapp, tmp_pat
         window.close()
 
 
-def test_handy_theme_uses_violet_accent_and_section_cards(qapp, tmp_path):
+def test_handy_theme_uses_teal_accent_and_section_cards(qapp, tmp_path):
     from tinytype.ui import theme
 
-    # The background reverted to the warm dark shade of the earlier UI and
-    # the accent is deliberately distinct from the desktop's teal accent.
+    # The warm dark background stays, while the accent matches the current
+    # KDE system accent (teal #00d3b8).
     assert theme.BG.lower() == "#2c2b29"
-    assert theme.ACCENT.lower() == "#b18cff"
-    assert theme.ACCENT.lower() not in {"#00d3b8"}
+    assert theme.ACCENT.lower() == "#00d3b8"
+    assert theme.ACCENT_STRONG.lower() == "#007a70"
     assert qapp.palette().color(QPalette.ColorRole.Window).name().lower() == "#2c2b29"
     assert (
         qapp.palette().color(QPalette.ColorRole.Highlight).name().lower()

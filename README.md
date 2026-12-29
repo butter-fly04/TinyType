@@ -14,8 +14,8 @@ TinyType uses:
 - Handy's Linux paste/clipboard, X11/XTest fallback, tray menu, global-shortcut
   behaviour and model download flow ported to Python.
 - A Handy-inspired visual layout on the `experiment/handy-ui-style` branch
-  (left sidebar, warm dark palette, divided settings cards and a violet accent
-  distinct from the desktop's teal accent and Handy's pink). See **UI style**
+  (left sidebar, warm dark palette, divided settings cards and an accent
+  matching the current KDE system accent, teal `#00d3b8`). See **UI style**
   below.
 
 ## Quick start
@@ -51,8 +51,9 @@ By default models are scanned in `~/.local/share/tinytype/models`
 (`$XDG_DATA_HOME/tinytype/models`), where the **Download selected** button on
 the Model page saves downloaded models. Existing `scan_dirs` entries such as
 `~/devel/asr-models` keep working; change `scan_dirs` in settings or use
-**Import file… / Import folder…** on the Model tab. Importing does not copy or
-move model files.
+**Import file… / Import folder…** on the Model tab. File and folder pickers
+use native XDG desktop portal dialogs when available. Importing does not copy
+or move model files.
 
 Standard directories used:
 
@@ -77,8 +78,11 @@ Standard directories used:
   directory with inline progress/cancel, SHA-256 verification when Hugging Face
   provides it, and automatic selection when done. Imported and installed models
   can be selected, refreshed, or removed from the list without deleting files.
-  Options: language (where the model supports it), CPU threads, greedy decoding.
-  The selected model stays loaded between dictations.
+  Options: language (where the model supports it), CPU threads, automatic model
+  unloading (Never, Immediately, after 2/5/10/15 minutes, or after 1 hour;
+  default after 5 minutes), and greedy decoding. The selected model is loaded
+  on first use and unloaded when the chosen idle timeout is reached (or right
+  after each interaction for Immediately), freeing GPU/CPU memory.
 - **Paste & Input tab** — choose how transcripts are delivered:
   - `shift_insert` (default), `ctrl_v`, `ctrl_shift_v`: clipboard paste with
     save/restore. `shift_insert` also saves/writes/restores the PRIMARY
@@ -237,7 +241,7 @@ Shortcut and app defaults follow Handy where practical:
 `transcribe_shortcut = ctrl+alt+space` (avoids Handy's `ctrl+space`),
 `shortcut_activation = push_to_talk`, `hold_threshold_ms = 300`,
 `history_limit = 5`, `start_hidden = false`, `show_tray = true`,
-`autostart_enabled = false`.
+`autostart_enabled = false`, `model_unload_timeout = min5`.
 
 ## UI style
 
@@ -250,19 +254,18 @@ Settings are not boxed individually; each section is a single bordered card.
 
 The Model page's models table fills its card edge-to-edge with no inner border
 of its own, shows twelve rows before scrolling internally, and marks the
-active installed model with a violet check indicator plus bold text. There is
+active installed model with an accent check indicator plus bold text. There is
 no “Selected model: …” line below the list; the row itself is the selection.
 Installed and downloadable models share the same table, separated by a hairline
-divider and an uppercase **Not installed** section header, with row hover
+divider and an uppercase **Not installed** section header, with full-row hover
 highlighting and inline download progress/cancel instead of a separate
 download dialog. The Keyboard shortcut instructions expand to fit all of their
 text without an inner scrollbar.
 
-The accent is deliberately **violet/lavender** (`#b18cff` with `#7c5cc4` for
-filled primary actions) rather than the current desktop accent (KDE teal
-`0,211,184`). It highlights the active sidebar item, primary buttons (Start
-Recording, Download Selected), checkboxes, focus borders, progress bars,
-selection indicators and control hover/focus states.
+The accent matches the current KDE system accent, **teal** (`#00d3b8` with
+`#007a70` for filled primary actions). It highlights the active sidebar item,
+primary buttons (Start Recording, Download Selected), checkboxes, focus
+borders, progress bars, selection indicators and control hover/focus states.
 
 Model downloads are merged into the Model page list, and no new features (for
 example model accuracy ratings) were added. The app's visible text no longer

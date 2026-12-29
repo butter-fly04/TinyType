@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ctypes
 import logging
+import os
 import queue
 import signal
 import sys
@@ -16,7 +17,7 @@ from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import QApplication, QSystemTrayIcon
 
 from . import audio, global_shortcut, models, paste
-from .config import APP_NAME, VERSION, Settings
+from .config import APP_NAME, MODEL_UNLOAD_SECONDS, VERSION, Settings
 from .qt_clipboard import QtClipboard, QtClipboardBridge
 from .recognizer import RecognizerEngine
 from .single_instance import CommandServer, send_command
@@ -97,6 +98,7 @@ class Controller(QObject):
         self._job_counter = 0
         self._cancel_event: threading.Event | None = None
         self._current_audio: Path | None = None
+        self._model_last_activity = time.monotonic()
 
         # Global shortcut state.
         self._shortcut_queue: queue.Queue[tuple[bool, float]] = queue.Queue()
@@ -113,6 +115,14 @@ class Controller(QObject):
         self._timer = QTimer(self)
         self._timer.setInterval(100)
         self._timer.timeout.connect(self.recording_tick)
+
+        # Poll the idle model-unload timeout every 10 seconds, like an idle
+        # watcher; skipped while recording or transcribing.
+        self._unload_timer = QTimer(self)
+        self._unload_timer.setInterval(10_000)
+        self._unload_timer.timeout.connect(self._check_idle_unload)
+        if self._enable_timers:
+            self._unload_timer.start()
 
         self.job_finished.connect(self._on_job_finished)
         self.refresh_models()
@@ -170,10 +180,13 @@ class Controller(QObject):
         self.settings.add_scan_dir(path)
         self.refresh_models()
 
-    def unload_model(self) -> bool:
-        """Unload the cached model."""
-        if self.state != IDLE:
-            return False
+    def _unload_timeout_seconds(self) -> int | None:
+        value = str(self.settings.get("model_unload_timeout") or "never")
+        if value not in MODEL_UNLOAD_SECONDS:
+            value = "never"
+        return MODEL_UNLOAD_SECONDS[value]
+
+    def _auto_unload_model(self, reason: str) -> bool:
         loaded = getattr(self.engine, "loaded_model", None)
         if not loaded:
             return False
@@ -181,6 +194,44 @@ class Controller(QObject):
             self.engine.unload()
         except Exception as exc:  # noqa: BLE001
             log.warning("Could not unload model: %s", exc)
+            return False
+        log.info("Model unloaded (%s): %s", reason, loaded)
+        return True
+
+    def check_idle_unload(self, now: float | None = None) -> bool:
+        """Unload the model when the configured idle timeout has passed."""
+        if self.state != IDLE:
+            self._model_last_activity = time.monotonic() if now is None else float(now)
+            return False
+        timeout = self._unload_timeout_seconds()
+        if timeout is None:
+            return False
+        if timeout <= 0:
+            unloaded = self._auto_unload_model("timeout is Immediately")
+            if unloaded:
+                self.state_changed.emit(self.state, self.status)
+            return unloaded
+        if not getattr(self.engine, "loaded_model", None):
+            return False
+        now = time.monotonic() if now is None else float(now)
+        if now - self._model_last_activity < timeout:
+            return False
+        unloaded = self._auto_unload_model(f"idle for {timeout} seconds")
+        if unloaded:
+            self.state_changed.emit(self.state, self.status)
+        return unloaded
+
+    def _check_idle_unload(self) -> None:
+        self.check_idle_unload()
+
+    def unload_model(self) -> bool:
+        """Unload the cached model on request (for example from the tray)."""
+        if self.state != IDLE:
+            return False
+        loaded = getattr(self.engine, "loaded_model", None)
+        if not loaded:
+            return False
+        if not self._auto_unload_model("manually"):
             return False
         self._set_idle(f"Unloaded model: {loaded}")
         return True
@@ -596,6 +647,11 @@ class Controller(QObject):
         self._reset_shortcut_hold()
         self.state = IDLE
         self.status = status
+        self._model_last_activity = time.monotonic()
+        # "Immediately" unloads right after each completed interaction, while
+        # keeping the transcription/paste status message intact.
+        if self._unload_timeout_seconds() == 0:
+            self._auto_unload_model("timeout is Immediately")
         self.state_changed.emit(IDLE, status)
 
     def recording_tick(self) -> None:
@@ -635,6 +691,7 @@ class Controller(QObject):
         self._shortcuts_enabled = False
         self._stop_shortcut_listener()
         self._timer.stop()
+        self._unload_timer.stop()
         if self.recorder is not None:
             try:
                 self.recorder.stop()
@@ -657,8 +714,20 @@ def _make_clipboard() -> tuple[object, QtClipboardBridge | None]:
     return QtClipboard(bridge), bridge
 
 
+def _configure_platform_theme() -> None:
+    """Let Qt's native file dialogs use xdg-desktop-portal when available.
+
+    Qt's bundled ``xdgdesktopportal`` platform theme plugin routes
+    ``QFileDialog`` to the portal's native file chooser (KDE/GNOME).  Respect an
+    explicit user/platform override if one is already set.
+    """
+    if not os.environ.get("QT_QPA_PLATFORMTHEME"):
+        os.environ["QT_QPA_PLATFORMTHEME"] = "xdgdesktopportal"
+
+
 def run_gui(args) -> int:
     set_process_name("tinytype")
+    _configure_platform_theme()
     qapp = QApplication.instance()
     if qapp is None:
         qapp = QApplication(sys.argv[:1])

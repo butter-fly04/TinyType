@@ -26,6 +26,24 @@ TYPING_TOOLS = ("auto", "kwtype", "wtype", "dotool", "ydotool", "xdotool")
 CLIPBOARD_HANDLING = ("dont_modify", "copy_to_clipboard")
 AUTO_SUBMIT_KEYS = ("enter", "ctrl_enter", "cmd_enter")
 SHORTCUT_ACTIVATIONS = ("push_to_talk", "hold_or_toggle", "toggle")
+MODEL_UNLOAD_TIMEOUTS = (
+    "never",
+    "immediately",
+    "min2",
+    "min5",
+    "min10",
+    "min15",
+    "hour1",
+)
+MODEL_UNLOAD_SECONDS = {
+    "never": None,
+    "immediately": 0,
+    "min2": 120,
+    "min5": 300,
+    "min10": 600,
+    "min15": 900,
+    "hour1": 3600,
+}
 
 
 def config_dir() -> Path:
@@ -106,6 +124,7 @@ def default_settings() -> dict:
         "language": "",  # "" = model default / auto
         "threads": 4,
         "greedy": False,
+        "model_unload_timeout": "min5",
         # --- input / paste ----------------------------------------------
         "paste_method": "shift_insert",
         "typing_tool": "auto",

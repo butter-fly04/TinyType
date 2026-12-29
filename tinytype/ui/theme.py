@@ -5,8 +5,8 @@ scrollable content column, grouped cards with thin borders, soft 8-12 px
 corner radii and a small set of muted grey tokens on a warm dark background
 (``#2c2b29``).
 
-The accent is deliberately a violet/lavender instead of the desktop's current
-teal accent (KDE ``AccentColor=0,211,184``).
+The accent matches the current KDE desktop accent (``AccentColor=0,211,184``,
+teal ``#00d3b8``) with darker teal shades for filled controls and text contrast.
 """
 
 from __future__ import annotations
@@ -31,14 +31,15 @@ ALT_BG = "#302f2d"
 DISABLED_BG = "#343230"
 DISABLED_TEXT = "#777471"
 
-# Violet accent, distinct from the desktop's teal accent.
-ACCENT = "#b18cff"
-ACCENT_STRONG = "#7c5cc4"
-ACCENT_HOVER = "#8b6bd6"
-ACCENT_PRESSED = "#6b4fb2"
-ACCENT_INK = "#211b2d"
-ACCENT_WASH = "#423a4b"
-ACCENT_HOVER_WASH = "#38343c"
+# Desktop teal accent (KDE AccentColor=0,211,184) with darker fills for
+# contrast on primary buttons and selection.
+ACCENT = "#00d3b8"
+ACCENT_STRONG = "#007a70"
+ACCENT_HOVER = "#00857a"
+ACCENT_PRESSED = "#00665d"
+ACCENT_INK = "#04211d"
+ACCENT_WASH = "#234d46"
+ACCENT_HOVER_WASH = "#26413c"
 
 # Status colours.
 MOSS = "#86c9a4"
@@ -243,9 +244,9 @@ QPushButton[variant="primary"]:pressed {{
     border-color: {ACCENT_PRESSED};
 }}
 QPushButton[variant="primary"]:disabled {{
-    background-color: #4a4160;
-    border-color: #4a4160;
-    color: #9b94aa;
+    background-color: #2a3a37;
+    border-color: #2a3a37;
+    color: #829b97;
 }}
 QPushButton#recordButton {{
     padding: 9px 20px;
@@ -385,9 +386,7 @@ QTableWidget {{
 QTableWidget::item {{
     padding: 6px 8px;
     border: none;
-}}
-QTableWidget::item:hover {{
-    background-color: {WASH_HOVER};
+    background-color: transparent;
 }}
 QTableWidget::item:selected {{
     background-color: {ACCENT_WASH};

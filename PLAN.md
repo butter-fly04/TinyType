@@ -118,16 +118,24 @@ macOS/Windows only. See "Tooling notes" below.
       boxes for status/Last transcript. The models table fills its card edge-to-edge with no
       inner border, shows twelve rows without its own scrollbar, separates installed and
       downloadable models with a hairline divider plus uppercase “Not installed” header,
-      highlights hovered rows, marks the active model with a violet check icon and bold text,
+      highlights hovered rows, marks the active model with an accent check icon and bold text,
       and no longer prints a “Selected model: …” path line. Installed local models and the
       Hugging Face TinyASR catalog share one list with Status, inline download progress/cancel,
       and no separate download dialog. The Shortcut page instructions expand to their full
-      content height so users see all instructions without scrolling inside the box. Violet
-      accent (`#b18cff` / `#7c5cc4`) replaces the desktop's teal accent for active navigation,
-      primary buttons, checkboxes, focus, progress and selection. The “Use the global shortcut
-      …” hint was removed from the top of the Model page. Visible app text no longer mentions
-      Handy. All original tabs, controls, labels and information are retained; no features
-      were added.
+      content height so users see all instructions without scrolling inside the box. The
+      “Use the global shortcut …” hint was removed from the top of the Model page. Visible app
+      text no longer mentions Handy. All original tabs, controls, labels and information are
+      retained; no features were added.
+- [x] **M17 UI follow-up on `experiment/handy-ui-style`** — accent matches the current KDE
+      system accent teal (`#00d3b8`, strong `#007a70`) for active navigation, primary buttons,
+      checkboxes, focus, progress and selection; selected-model check/bold styling uses the
+      accent. A custom delegate paints full-row hover (`#444240`) across all table columns.
+      Model page gains Handy-style automatic model unloading (`model_unload_timeout` options
+      Never, Immediately, after 2/5/10/15 minutes, after 1 hour; default 5 minutes) with a
+      10-second controller idle check that skips busy states and unloads immediately after an
+      interaction for `immediately`. `QFileDialog` calls use native XDG portal dialogs by
+      selecting Qt's `xdgdesktopportal` platform theme when no override is set. Tests cover
+      the accent, rendered full-row hover, unload timeout behavior/UI, and portal theme setup.
 
 ## Tooling notes / known gaps (updated as we go)
 
@@ -191,11 +199,12 @@ macOS/Windows only. See "Tooling notes" below.
   did not appear in `~/.local/share/klipper/history3.sqlite` after 1.1 s, and the saved
   original clipboard restored intact. Explicit Copy buttons and `copy_to_clipboard` paste
   handling still leave normal clipboard entries.
-- **M16 verification**: full offscreen suite passes with the sidebar layout (original
+- **M16/M17 verification**: full offscreen suite passes with the sidebar layout (original
   controls retained, merged installed/catalog list with inline downloads, section header
-  and row hover, 12-row table height, auto-height shortcut instructions); theme/layout
-  regression test checks the `#2c2b29` background, violet accent, and section-level
-  `settingsGroup` cards rather than per-setting boxes or `QGroupBox`es.
+  and full-row rendered hover, 12-row table height, auto-height shortcut instructions,
+  auto-unload options, portal theme setup); theme/layout regression test checks the
+  `#2c2b29` background, teal accent, and section-level `settingsGroup` cards rather than
+  per-setting boxes or `QGroupBox`es.
 - Not implemented (deliberately, v1): live streaming preview/overlay, sound feedback, LLM
   post-processing, app updater, deleting downloaded models from the UI. Handy features not
   ported: model accuracy/benchmark ratings, onboarding flow, microphone/input and
