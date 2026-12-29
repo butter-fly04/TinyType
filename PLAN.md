@@ -40,6 +40,8 @@ Press a shortcut, speak, and the transcript is typed/pasted into the focused app
 | `src-tauri/src/signal_handle.rs` (SIGUSR2 only on Linux) | `tinytype/app.py` + `tinytype/single_instance.py` |
 | `src-tauri/src/cli.rs` / `lib.rs` single-instance forwarding | `tinytype/cli.py` + `tinytype/single_instance.py` |
 | `src-tauri/src/settings.rs` paste/clipboard/shortcut/app defaults | `tinytype/config.py` |
+| `src-tauri/src/tray.rs` + `lib.rs` tray menu items and layouts | `tinytype/ui/tray_menu.py`, `tinytype/ui/main_window.py` |
+| `src-tauri/src/managers/model.rs` + `managers/model/download.rs` (Hugging Face catalog, progress, SHA verification, app-data models dir) | `tinytype/downloads.py`, `tinytype/ui/download_dialog.py` |
 
 Defaults copied from Handy: Linux paste method `shift_insert`, paste delay before 60 ms,
 delay after 500 ms (Linux), clipboard handling `dont_modify`, no trailing space, no auto-submit.
@@ -69,6 +71,14 @@ macOS/Windows only. See "Tooling notes" below.
       (`push_to_talk` default, `hold_or_toggle`, `toggle`, hold threshold), configurable
       binding defaulting to free `ctrl+alt+space` (Handy uses `ctrl+space`), conflict
       reporting, plus history limit, start-hidden/show-tray toggles and XDG autostart.
+- [x] **M9 Handy tray menu & model downloads** — right-click tray menu with Handy's idle/busy
+      layouts (version, Copy Last Transcript, model submenu, Unload Model, Language submenu,
+      Settings…, Quit, Cancel while busy) in `tinytype/ui/tray_menu.py`; TinyASR model browser
+      and downloader backed by Hugging Face (`TelegramMessenger/TinyASR/models`) with live
+      catalog + built-in fallback, progress/cancel and SHA-256 verification
+      (`tinytype/downloads.py`, `tinytype/ui/download_dialog.py`); default model scan dir is
+      now the XDG data directory (`$XDG_DATA_HOME/tinytype/models`), while existing custom
+      scan dirs keep working and downloaded models register that directory automatically.
 
 ## Tooling notes / known gaps (updated as we go)
 
@@ -105,5 +115,11 @@ macOS/Windows only. See "Tooling notes" below.
   and graceful `SIGTERM`/socket cleanup were verified.
 - Handy's clipboard-image restore is approximated with generic MIME snapshot/restore via
   `wl-paste`/`wl-copy` on Wayland and `QMimeData` on X11.
+- **Tray menu & model downloads verification**: offscreen tests cover the Handy idle/busy
+  tray layouts, model/language submenus, Unload Model, Copy Last Transcript, download dialog
+  progress/errors/catalog fallback and XDG destinations. Live Hugging Face catalog fetch
+  returned 38 TinyASR `.tzf.gz` models with sizes/SHA-256; XDG model dir
+  (`~/.local/share/tinytype/models`) is created on download. Handy's "Check for Updates..."
+  is omitted because TinyType has no updater/update feed.
 - Not implemented (deliberately, v1): live streaming preview/overlay, sound feedback, LLM
-  post-processing, model downloads.
+  post-processing, app updater, deleting downloaded models from the UI.

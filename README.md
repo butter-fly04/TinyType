@@ -11,8 +11,8 @@ TinyType uses:
 - **Sherpa ONNX** Zipformer transducers (offline or streaming) and Whisper
   models, discovered from folders on disk.
 - **Python 3 + PySide6 (Qt Widgets)** for a native, basic UI and tray icon.
-- Handy's Linux paste/clipboard, X11/XTest fallback and global-shortcut behaviour
-  ported to Python.
+- Handy's Linux paste/clipboard, X11/XTest fallback, tray menu, global-shortcut
+  behaviour and model download flow ported to Python.
 
 ## Quick start
 
@@ -43,14 +43,27 @@ That installs `~/.local/share/applications/tinytype.desktop`, the icon, a
 Note that `~/.local/bin/kwtype` is not the GUI app: it is the headless KDE
 Wayland key-injection helper used by Direct typing.
 
-By default models are scanned in `~/devel/asr-models` (change `scan_dirs` in
-settings or use **Import file… / Import folder…** on the Model tab). Importing
-does not copy or move model files.
+By default models are scanned in `~/.local/share/tinytype/models`
+(`$XDG_DATA_HOME/tinytype/models`), where the **Download models…** button saves
+them. Existing `scan_dirs` entries such as `~/devel/asr-models` keep working;
+change `scan_dirs` in settings or use **Import file… / Import folder…** on the
+Model tab. Importing does not copy or move model files.
+
+Standard directories used:
+
+- Settings: `~/.config/tinytype/settings.json` (`$XDG_CONFIG_HOME`)
+- Downloaded models: `~/.local/share/tinytype/models` (`$XDG_DATA_HOME`)
+- Recordings: `~/.local/share/tinytype/recordings` (kept only with `keep_recordings`)
+- Autostart entry: `~/.config/autostart/tinytype.desktop`
 
 ## Using TinyType
 
-- **Model tab** — pick a model, import one, refresh, remove from the list
-  (without deleting files). Options: language (where the model supports it),
+- **Model tab** — pick a model, download one, import one, refresh, remove from
+  the list (without deleting files). **Download models…** lists TinyASR models
+  from [TelegramMessenger/TinyASR](https://huggingface.co/TelegramMessenger/TinyASR/tree/main/models),
+  downloads the selected file with progress/cancel into the standard models
+  directory, verifies its SHA-256 when Hugging Face provides it, adds the model
+  to the list and selects it. Options: language (where the model supports it),
   CPU threads, greedy decoding. The selected model stays loaded between
   dictations.
 - **Paste & Input tab** — choose how transcripts are delivered:
@@ -79,9 +92,15 @@ does not copy or move model files.
 - **Diagnostics tab** — session type, detected helper tools, X11 XTest status,
   global shortcut status, effective paste/direct tool chains, paths, settings
   and warnings.
-- **Tray** — start/stop, cancel, show window, quit. Closing the window hides to
-  the tray when a tray is available; `--no-tray` or unavailable tray makes
-  closing quit. `--start-hidden` starts in the tray.
+- **Tray** — right-click menu modelled on Handy's: version label, Start/Stop
+  Recording, Copy Last Transcript, model submenu (checkable list of models),
+  Unload Model, Language submenu (when the model supports languages),
+  Settings… (`Ctrl+,`) and Quit (`Ctrl+Q`); while recording/transcribing it
+  switches to Cancel, Stop & Transcribe (recording only), Copy Last Transcript,
+  Settings… and Quit. Closing the window hides to the tray when a tray is
+  available; `--no-tray` or unavailable tray makes closing quit.
+  `--start-hidden` starts in the tray. (Update checking is not included because
+  TinyType has no updater/update feed.)
 
 Recording is captured at 16 kHz mono with `arecord` and capped at 5 minutes.
 Transcription and pasting run on a worker thread; the UI stays responsive.

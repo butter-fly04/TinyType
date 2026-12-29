@@ -29,10 +29,6 @@ AUTO_SUBMIT_KEYS = ("enter", "ctrl_enter", "cmd_enter")
 SHORTCUT_ACTIVATIONS = ("push_to_talk", "hold_or_toggle", "toggle")
 
 
-def default_scan_dir() -> str:
-    return str(Path.home() / "devel" / "asr-models")
-
-
 def config_dir() -> Path:
     base = os.environ.get("XDG_CONFIG_HOME") or str(Path.home() / ".config")
     return Path(base) / APP_NAME
@@ -41,6 +37,15 @@ def config_dir() -> Path:
 def data_dir() -> Path:
     base = os.environ.get("XDG_DATA_HOME") or str(Path.home() / ".local" / "share")
     return Path(base) / APP_NAME
+
+
+def models_dir() -> Path:
+    """Standard directory for downloaded models ($XDG_DATA_HOME/tinytype/models)."""
+    return data_dir() / "models"
+
+
+def default_scan_dir() -> str:
+    return str(models_dir())
 
 
 def settings_path() -> Path:
@@ -258,6 +263,16 @@ class Settings:
             self._data["imported_models"] = imported
             self._data["hidden_models"] = hidden
             self.save()
+
+    def add_scan_dir(self, path: str) -> None:
+        """Add a folder to scan_dirs if it is not already there."""
+        with self._lock:
+            path = str(Path(path).expanduser().resolve())
+            scan_dirs = [str(p) for p in self._data.get("scan_dirs", []) if str(p).strip()]
+            if path not in scan_dirs:
+                scan_dirs.append(path)
+                self._data["scan_dirs"] = scan_dirs
+                self.save()
 
     def hide_model(self, path: str) -> None:
         with self._lock:

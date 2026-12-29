@@ -13,7 +13,7 @@ from pathlib import Path
 
 from PySide6.QtCore import QObject, QTimer, Signal
 from PySide6.QtGui import QIcon
-from PySide6.QtWidgets import QApplication, QMenu, QSystemTrayIcon
+from PySide6.QtWidgets import QApplication, QSystemTrayIcon
 
 from . import audio, global_shortcut, models, paste
 from .config import APP_NAME, VERSION, Settings
@@ -89,6 +89,7 @@ class Controller(QObject):
 
         self.state = IDLE
         self.status = "Ready"
+        self.last_transcript = ""
         self.models: list[dict] = []
         self.recorder = None
         self.current_job_id = 0
@@ -163,6 +164,36 @@ class Controller(QObject):
         if self.settings.get("model_path") == target:
             self.settings.set("model_path", "")
         self.refresh_models()
+
+    def add_scan_dir(self, path: str) -> None:
+        self.settings.add_scan_dir(path)
+        self.refresh_models()
+
+    def unload_model(self) -> bool:
+        """Unload the cached model (Handy's tray "Unload Model")."""
+        if self.state != IDLE:
+            return False
+        loaded = getattr(self.engine, "loaded_model", None)
+        if not loaded:
+            return False
+        try:
+            self.engine.unload()
+        except Exception as exc:  # noqa: BLE001
+            log.warning("Could not unload model: %s", exc)
+            return False
+        self._set_idle(f"Unloaded model: {loaded}")
+        return True
+
+    def latest_transcript(self) -> str:
+        """Latest transcript text, for the tray's Copy Last Transcript action."""
+        if self.last_transcript:
+            return self.last_transcript
+        for entry in self.settings.get("history") or []:
+            if isinstance(entry, dict):
+                text = str(entry.get("text") or "").strip()
+                if text:
+                    return text
+        return ""
 
     def set_setting(self, key: str, value) -> None:
         before = self.settings.get(key)
@@ -335,7 +366,7 @@ class Controller(QObject):
         if self.state != IDLE:
             return False
         if self.selected_model() is None:
-            msg = "No model selected. Open the Model tab to choose or import one."
+            msg = "No model selected. Open the Model tab to choose, import or download one."
             self._set_idle(msg)
             self.notification.emit("TinyType", msg, True)
             return False
@@ -381,7 +412,7 @@ class Controller(QObject):
 
         model = self.selected_model()
         if model is None:
-            msg = "No model selected. Open the Model tab to choose or import one."
+            msg = "No model selected. Open the Model tab to choose, import or download one."
             self._set_idle(msg)
             self.notification.emit("TinyType", msg, True)
             return
@@ -517,6 +548,7 @@ class Controller(QObject):
             self._set_idle(result.get("note") or "No speech detected")
             return
 
+        self.last_transcript = text
         self.transcript_ready.emit(text)
         paste_info = result.get("paste") or {}
         pstatus = paste_info.get("status")
@@ -686,21 +718,12 @@ def run_gui(args) -> int:
 
     # --- tray -------------------------------------------------------------
     tray = None
-    toggle_action = cancel_action = None
     if tray_ok:
+        from .ui.tray_menu import TrayMenu
+
         tray = QSystemTrayIcon(icons.tray_icon(False), qapp)
-        tray.setToolTip("TinyType")
-        menu = QMenu()
-        show_action = menu.addAction("Show TinyType")
-        show_action.triggered.connect(window.show_and_raise)
-        toggle_action = menu.addAction("Start Recording")
-        toggle_action.triggered.connect(controller.toggle)
-        cancel_action = menu.addAction("Cancel")
-        cancel_action.triggered.connect(controller.cancel)
-        cancel_action.setEnabled(False)
-        menu.addSeparator()
-        quit_action = menu.addAction("Quit")
-        quit_action.triggered.connect(qapp.quit)
+        tray.setToolTip(f"TinyType v{VERSION}")
+        menu = TrayMenu(controller, window, qapp.quit)
         tray.setContextMenu(menu)
 
         def on_tray_activated(reason):
@@ -715,18 +738,6 @@ def run_gui(args) -> int:
 
         def on_state(state: str, status: str) -> None:
             tray.setIcon(icons.tray_icon(state == RECORDING))
-            tray.setToolTip(f"TinyType — {status}")
-            if toggle_action is not None:
-                toggle_action.setText(
-                    {
-                        IDLE: "Start Recording",
-                        RECORDING: "Stop & Transcribe",
-                        TRANSCRIBING: "Transcribing…",
-                    }.get(state, "Toggle")
-                )
-                toggle_action.setEnabled(state != TRANSCRIBING)
-            if cancel_action is not None:
-                cancel_action.setEnabled(state != IDLE)
 
         controller.state_changed.connect(on_state)
 

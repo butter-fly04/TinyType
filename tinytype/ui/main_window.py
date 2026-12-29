@@ -46,6 +46,7 @@ from ..config import (
     SHORTCUT_ACTIVATIONS,
     TYPING_TOOLS,
     VERSION,
+    models_dir,
     set_autostart,
 )
 from ..app import IDLE, RECORDING, TRANSCRIBING, Controller
@@ -122,6 +123,11 @@ class ModelTab(QWidget):
         buttons = QHBoxLayout()
         self.refresh_btn = QPushButton("Refresh")
         self.refresh_btn.clicked.connect(self.controller.refresh_models)
+        self.download_btn = QPushButton("Download models…")
+        self.download_btn.setToolTip(
+            "Download TinyASR models from Hugging Face into the standard data directory"
+        )
+        self.download_btn.clicked.connect(self._open_downloads)
         self.import_file_btn = QPushButton("Import file…")
         self.import_file_btn.setToolTip("Import a TinyASR .tzf / .tzf.gz model file")
         self.import_file_btn.clicked.connect(self._import_file)
@@ -133,6 +139,7 @@ class ModelTab(QWidget):
         self.remove_btn.clicked.connect(self._remove_selected)
         self.remove_btn.setEnabled(False)
         buttons.addWidget(self.refresh_btn)
+        buttons.addWidget(self.download_btn)
         buttons.addWidget(self.import_file_btn)
         buttons.addWidget(self.import_folder_btn)
         buttons.addStretch(1)
@@ -213,8 +220,10 @@ class ModelTab(QWidget):
                 dirs = self.controller.settings.get("scan_dirs") or []
                 dirs_text = "\n".join(f"  • {d}" for d in dirs) or "  (none)"
                 self.empty_label.setText(
-                    "No models found. Put TinyASR .tzf / .tzf.gz files or Sherpa ONNX "
-                    "model folders in one of these scan folders:\n"
+                    "No models found. Use “Download models…” to fetch TinyASR models "
+                    f"from Hugging Face into {models_dir()},\n"
+                    "or put TinyASR .tzf / .tzf.gz files or Sherpa ONNX model folders "
+                    "in one of these scan folders:\n"
                     f"{dirs_text}\n"
                     "or use “Import file…” / “Import folder…” above."
                 )
@@ -307,6 +316,12 @@ class ModelTab(QWidget):
         row = self.table.currentRow()
         if 0 <= row < len(self._models):
             self.controller.select_model(self._models[row]["path"])
+
+    def _open_downloads(self) -> None:
+        from .download_dialog import DownloadModelsDialog
+
+        dialog = DownloadModelsDialog(self.controller, self)
+        dialog.exec()
 
     def _import_file(self) -> None:
         path, _ = QFileDialog.getOpenFileName(
@@ -1108,6 +1123,7 @@ class DiagnosticsTab(QWidget):
 
         lines.append("Paths:")
         lines.append(f"  Settings:     {s.path}")
+        lines.append(f"  Models dir:   {models_dir()}")
         lines.append(f"  Recordings:   {audio.recordings_dir()}")
         lines.append(
             f"  Bundled VAD:  {models.BUNDLED_VAD} "
@@ -1167,7 +1183,7 @@ class DiagnosticsTab(QWidget):
         if selected and selected.get("kind") != "tinyasr" and not shutil.which("ffmpeg"):
             hints.append("ffmpeg not found; Sherpa ONNX models need it to decode audio.")
         if selected is None:
-            hints.append("No model selected. Open the Model tab to choose or import one.")
+            hints.append("No model selected. Open the Model tab to choose, import or download one.")
         if hints:
             lines.append("Warnings / hints:")
             for hint in hints:

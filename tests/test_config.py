@@ -6,7 +6,14 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from tinytype.config import Settings, default_settings, set_autostart, autostart_path
+from tinytype.config import (
+    Settings,
+    autostart_path,
+    default_scan_dir,
+    default_settings,
+    models_dir,
+    set_autostart,
+)
 
 
 def test_defaults_match_handy_linux():
@@ -54,6 +61,26 @@ def test_roundtrip_and_type_repair(tmp_path):
     assert s3.get("auto_submit") is False
     with pytest.raises(KeyError):
         s3.get("unknown_key")
+
+
+def test_standard_xdg_paths(tmp_path, monkeypatch):
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
+    assert models_dir() == tmp_path / "data" / "tinytype" / "models"
+    assert default_scan_dir() == str(models_dir())
+    assert default_settings()["scan_dirs"] == [str(models_dir())]
+
+
+def test_add_scan_dir_persists_and_deduplicates(tmp_path):
+    path = tmp_path / "settings.json"
+    s = Settings(path)
+    s.set("scan_dirs", [])
+    target = tmp_path / "my-models"
+    s.add_scan_dir(str(target))
+    s.add_scan_dir(str(target))
+    assert s.get("scan_dirs") == [str(target.resolve())]
+    s2 = Settings(path)
+    assert s2.get("scan_dirs") == [str(target.resolve())]
 
 
 def test_corrupt_file_uses_defaults(tmp_path):

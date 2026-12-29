@@ -80,6 +80,11 @@ class FakeEngine:
         self.calls = []
         self.gate: threading.Event | None = None
         self.loaded_model = None
+        self.unloaded = False
+
+    def unload(self):
+        self.unloaded = True
+        self.loaded_model = None
 
     def transcribe(self, model, audio_path, *, language="", greedy=False, threads=4, on_status=None):
         self.calls.append(
@@ -922,5 +927,280 @@ def test_shortcut_tab_and_easy_handy_settings(qapp, tmp_path, monkeypatch):
         assert "Global shortcut:" in text
         assert "shortcut=" in text
         assert "autostart=" in text
+    finally:
+        window.close()
+
+
+# ==========================================================================
+# Handy-style tray context menu and model downloads
+# ==========================================================================
+
+
+def _action_texts(menu):
+    return [a.text() for a in menu.actions() if not a.isSeparator()]
+
+
+def _action_by_text(menu, text_prefix):
+    for action in menu.actions():
+        if action.text() == text_prefix or action.text().startswith(text_prefix):
+            return action
+    raise AssertionError(f"action starting with {text_prefix!r} not found in {_action_texts(menu)}")
+
+
+def test_tray_menu_idle_matches_handy_options(qapp, tmp_path):
+    from tinytype.ui.tray_menu import TrayMenu
+
+    scan = tmp_path / "models"
+    whisper = make_whisper_model(scan)
+    tiny = make_tiny_model(scan, "zz.tzf")
+    settings = make_settings(tmp_path, str(whisper.resolve()))
+    controller, engine, recorder, pasted, clipboard = make_controller(tmp_path, settings=settings)
+    window = MainWindow(controller, tray_available=True)
+    quits = []
+    try:
+        menu = TrayMenu(controller, window, lambda: quits.append(True))
+        texts = _action_texts(menu)
+        assert texts == [
+            f"TinyType v{app_module.VERSION}",
+            "Start Recording",
+            "Copy Last Transcript",
+            "sherpa-onnx-whisper-tiny",
+            "Language (Auto)",
+            "Unload Model",
+            "Settings…",
+            "Quit",
+        ]
+        actions = [a for a in menu.actions() if not a.isSeparator()]
+        assert actions[0].isEnabled() is False
+        assert actions[-1].shortcut().toString() == "Ctrl+Q"
+        assert actions[-2].shortcut().toString() == "Ctrl+,"
+
+        # Model submenu lists all models, checks the active one, and switches.
+        model_menu = _action_by_text(menu, "sherpa-onnx-whisper-tiny").menu()
+        assert model_menu is not None
+        model_actions = model_menu.actions()
+        assert [a.text() for a in model_actions] == ["sherpa-onnx-whisper-tiny", "zz.tzf"]
+        assert all(a.isCheckable() for a in model_actions)
+        assert [a.isChecked() for a in model_actions] == [True, False]
+        model_actions[1].trigger()
+        assert settings.get("model_path") == str(tiny.resolve())
+        menu.rebuild()
+        assert _action_texts(menu)[3] == "zz.tzf"
+
+        # Copy Last Transcript uses the latest transcript (history fallback).
+        settings.add_history("tray history text")
+        _action_by_text(menu, "Copy Last Transcript").trigger()
+        assert QGuiApplication.clipboard().text() == "tray history text"
+        controller.last_transcript = "newest transcript"
+        _action_by_text(menu, "Copy Last Transcript").trigger()
+        assert QGuiApplication.clipboard().text() == "newest transcript"
+
+        # Language submenu reflects the model languages and updates settings.
+        controller.select_model(str(whisper.resolve()))
+        menu.rebuild()
+        lang_action = _action_by_text(menu, "Language (")
+        lang_menu = lang_action.menu()
+        assert lang_menu is not None
+        assert lang_menu.actions()[0].text() == "Auto"
+        assert lang_menu.actions()[0].isChecked() is True
+        russian = next(
+            a for a in lang_menu.actions() if a.toolTip() == "ru"
+        )
+        assert russian.text() == "Russian"
+        russian.trigger()
+        assert settings.get("language") == "ru"
+        menu.rebuild()
+        lang_action = _action_by_text(menu, "Language (Russian)")
+        assert next(a for a in lang_action.menu().actions() if a.toolTip() == "ru").isChecked()
+        lang_action.menu().actions()[0].trigger()
+        assert settings.get("language") == ""
+
+        # Unload Model is enabled only when a model is loaded.
+        unload = _action_by_text(menu, "Unload Model")
+        assert unload.isEnabled() is False
+        engine.loaded_model = "test-model"
+        menu.rebuild()
+        unload = _action_by_text(menu, "Unload Model")
+        assert unload.isEnabled() is True
+        unload.trigger()
+        assert engine.unloaded is True
+        assert controller.status == "Unloaded model: test-model"
+        assert controller.state == IDLE
+
+        # Settings opens the main window; Quit invokes the callback.
+        shown = []
+        window.show_and_raise = lambda: shown.append(True)
+        _action_by_text(menu, "Settings…").trigger()
+        assert shown == [True]
+        _action_by_text(menu, "Quit").trigger()
+        assert quits == [True]
+
+        # Busy layout mirrors Handy: no model/language submenu, Cancel present.
+        controller.select_model(str(whisper.resolve()))
+        controller.toggle()
+        assert controller.state == RECORDING
+        menu.rebuild()
+        busy_texts = _action_texts(menu)
+        assert busy_texts == [
+            f"TinyType v{app_module.VERSION}",
+            "Stop & Transcribe",
+            "Cancel",
+            "Copy Last Transcript",
+            "Settings…",
+            "Quit",
+        ]
+        _action_by_text(menu, "Cancel").trigger()
+        assert controller.state == IDLE
+
+        controller.state = TRANSCRIBING
+        # aboutToShow rebuilds, so the menu is fresh whenever it is opened.
+        menu.aboutToShow.emit()
+        transcribing = _action_by_text(menu, "Transcribing…")
+        assert transcribing.isEnabled() is False
+        assert _action_by_text(menu, "Cancel").isEnabled() is True
+        controller.state = IDLE
+        menu.aboutToShow.emit()
+        assert "Start Recording" in _action_texts(menu)
+    finally:
+        window.close()
+
+
+def test_tray_copy_last_transcript_with_no_history_is_noop(qapp, tmp_path):
+    from tinytype.ui.tray_menu import TrayMenu
+
+    settings = make_settings(tmp_path)
+    controller, engine, recorder, pasted, clipboard = make_controller(tmp_path, settings=settings)
+    window = MainWindow(controller, tray_available=True)
+    try:
+        QGuiApplication.clipboard().setText("keep me")
+        menu = TrayMenu(controller, window, lambda: None)
+        _action_by_text(menu, "Copy Last Transcript").trigger()
+        assert QGuiApplication.clipboard().text() == "keep me"
+    finally:
+        window.close()
+
+
+def test_download_dialog_lists_models_and_downloads_into_xdg_dir(qapp, tmp_path):
+    from tinytype.ui.download_dialog import DownloadModelsDialog
+
+    settings = make_settings(tmp_path)
+    controller, engine, recorder, pasted, clipboard = make_controller(tmp_path, settings=settings)
+    dest = tmp_path / "data" / "tinytype" / "models"
+    catalog = [
+        {
+            "name": "xx.tzf.gz",
+            "size_bytes": 5,
+            "size_label": "5 B",
+            "sha256": "",
+            "url": "https://huggingface.co/TelegramMessenger/TinyASR/resolve/main/models/xx.tzf.gz",
+        }
+    ]
+    calls = []
+
+    def fake_download(name, *, dest_dir=None, progress=None, cancel=None, expected_size=0, expected_sha256=""):
+        calls.append((name, str(dest_dir), expected_size, expected_sha256))
+        path = Path(dest_dir) / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        data = b"model"
+        path.write_bytes(data)
+        if progress:
+            progress(2, 5)
+            progress(5, 5)
+        return path
+
+    dialog = DownloadModelsDialog(
+        controller,
+        dest_dir=dest,
+        catalog_fetcher=lambda: catalog,
+        download_func=fake_download,
+    )
+    try:
+        assert wait_until(qapp, lambda: not dialog._loading_catalog and dialog.table.rowCount() == 1)
+        assert dialog._entries[0]["name"] == "xx.tzf.gz"
+        assert dialog.table.item(0, 2).text() == "Not downloaded"
+        dialog.table.selectRow(0)
+        qapp.processEvents()
+        assert dialog.download_btn.isEnabled() is True
+        dialog.start_download()
+        assert wait_until(qapp, lambda: not dialog._downloading and "Downloaded" in dialog.status_label.text())
+        assert calls == [("xx.tzf.gz", str(dest), 5, "")]
+        downloaded = dest / "xx.tzf.gz"
+        assert downloaded.read_bytes() == b"model"
+        assert dialog.table.item(0, 2).text() == "Installed"
+        assert dialog.progress.value() == 100
+        qapp.processEvents()
+        assert dialog.download_btn.isEnabled() is False
+        assert dialog.download_btn.text() == "Installed"
+        assert str(dest.resolve()) in settings.get("scan_dirs")
+        assert settings.get("model_path") == str(downloaded.resolve())
+        assert any(m["name"] == "xx.tzf.gz" for m in controller.models)
+    finally:
+        dialog.reject()
+
+
+def test_download_dialog_catalog_error_and_download_failure(qapp, tmp_path):
+    from tinytype.ui.download_dialog import DownloadModelsDialog
+
+    settings = make_settings(tmp_path)
+    controller, engine, recorder, pasted, clipboard = make_controller(tmp_path, settings=settings)
+    dest = tmp_path / "models"
+    catalog = [{"name": "yy.tzf.gz", "size_bytes": 1, "size_label": "1 B", "sha256": "", "url": ""}]
+
+    dialog = DownloadModelsDialog(
+        controller,
+        dest_dir=dest,
+        catalog_fetcher=lambda: (_ for _ in ()).throw(OSError("offline")),
+    )
+    try:
+        assert wait_until(
+            qapp,
+            lambda: not dialog._loading_catalog
+            and "Could not reach Hugging Face" in dialog.status_label.text(),
+        )
+        # Falls back to the built-in catalog when the API cannot be reached.
+        assert dialog.table.rowCount() == 38
+        assert dialog._entries[0]["name"] == "am.tzf.gz"
+    finally:
+        dialog.reject()
+
+    def failing_download(name, **kwargs):
+        raise RuntimeError("network down")
+
+    dialog2 = DownloadModelsDialog(
+        controller,
+        dest_dir=dest,
+        catalog_fetcher=lambda: catalog,
+        download_func=failing_download,
+    )
+    try:
+        assert wait_until(qapp, lambda: not dialog2._loading_catalog and dialog2.table.rowCount() == 1)
+        dialog2.table.selectRow(0)
+        qapp.processEvents()
+        dialog2.start_download()
+        assert wait_until(
+            qapp,
+            lambda: not dialog2._downloading
+            and "Download failed: network down" in dialog2.status_label.text(),
+        )
+        assert dialog2.table.item(0, 2).text() == "Download failed"
+        assert dialog2._downloading is False
+    finally:
+        dialog2.reject()
+
+
+def test_model_tab_has_download_button_and_empty_hint(qapp, tmp_path, monkeypatch):
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "xdgdata"))
+    settings = make_settings(tmp_path)
+    controller, engine, recorder, pasted, clipboard = make_controller(tmp_path, settings=settings)
+    window = MainWindow(controller, tray_available=False)
+    try:
+        mt = window.model_tab
+        assert mt.download_btn.text() == "Download models…"
+        # The empty-state hint names downloading and the standard models dir.
+        assert "Download models…" in mt.empty_label.text()
+        assert str(tmp_path / "xdgdata" / "tinytype" / "models") in mt.empty_label.text()
+        dt = window.diagnostics_tab
+        dt.refresh()
+        assert "Models dir:" in dt.view.toPlainText()
     finally:
         window.close()
