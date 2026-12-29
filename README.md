@@ -103,8 +103,9 @@ Standard directories used:
     `libXtst`) when no external tool (`dotool`, `ydotool`, `xdotool`, `wtype`)
     is installed — the same fallback Handy gets from enigo. This works under
     KDE Wayland via XWayland (`DISPLAY`).
-  - Application options: start hidden in tray, show tray icon, and start at
-    login (XDG autostart file `~/.config/autostart/tinytype.desktop`).
+  - Application options: start minimized in the tray (no window is created at
+    launch), show tray icon, and start at login (XDG autostart file
+    `~/.config/autostart/tinytype.desktop`).
 - **Shortcut tab** — built-in global shortcut (default **Ctrl+Alt+Space**,
   push-to-talk: hold to record, release to stop), plus `hold_or_toggle` and
   `toggle` modes matching Handy, configurable hold threshold (default 300 ms),
@@ -120,10 +121,12 @@ Standard directories used:
   changes), Unload Model, Language submenu (when the model supports languages),
   Settings… (`Ctrl+,`) and Quit (`Ctrl+Q`); while recording/transcribing it
   switches to Cancel, Stop & Transcribe (recording only), Copy Last Transcript,
-  Settings… and Quit. Closing the window hides to the tray when a tray is
-  available; `--no-tray` or unavailable tray makes closing quit.
-  `--start-hidden` starts in the tray. (Update checking is not included because
-  TinyType has no updater/update feed.)
+  Settings… and Quit. Closing the window destroys its widget tree when a tray
+  is available, leaving only the tray, global shortcut and controller resident;
+  opening it again creates a fresh window. `--no-tray` or unavailable tray
+  makes closing quit. `--start-minimized` (with `--start-hidden` kept as an
+  alias) starts in the tray without creating the window. (Update checking is
+  not included because TinyType has no updater/update feed.)
 - **Icon and listening state** — a large, near-square outlined voice bubble with
   waveform bars in the Live Caption palette (about 88% of the canvas width and
   81% height, slightly wider than tall like Live Caption). The application icon
@@ -211,8 +214,8 @@ in **Last transcript** and **History**, and the status/tray shows the error.
 ## Headless CLI
 
 ```
-tinytype [--toggle-transcription] [--cancel] [--start-hidden] [--no-tray]
-         [--debug] [--version]
+tinytype [--toggle-transcription] [--cancel] [--start-minimized]
+         [--start-hidden] [--no-tray] [--debug] [--version]
 tinytype --list-models [--json] [--model MODEL]
 tinytype --transcribe-file AUDIO [--model MODEL] [--json]
 ```
@@ -221,8 +224,8 @@ tinytype --transcribe-file AUDIO [--model MODEL] [--json]
   `--json` emits machine-readable output.
 - `-f/--transcribe-file` transcribes an audio file headlessly (no GUI, no
   microphone, no paste), using the selected model or `--model`.
-- GUI flags: `--toggle-transcription`, `--cancel`, `--start-hidden`, `--no-tray`,
-  `--debug`.
+- GUI flags: `--toggle-transcription`, `--cancel`, `--start-minimized`
+  (`--start-hidden` is an alias), `--no-tray`, `--debug`.
 
 ## Settings
 
@@ -240,8 +243,9 @@ Paste defaults follow Handy on Linux: `paste_method = shift_insert`,
 Shortcut and app defaults follow Handy where practical:
 `transcribe_shortcut = ctrl+alt+space` (avoids Handy's `ctrl+space`),
 `shortcut_activation = push_to_talk`, `hold_threshold_ms = 300`,
-`history_limit = 5`, `start_hidden = false`, `show_tray = true`,
-`autostart_enabled = false`, `model_unload_timeout = min5`.
+`history_limit = 5`, `start_minimized = false` (`start_hidden` is kept as a
+legacy alias), `show_tray = true`, `autostart_enabled = false`,
+`model_unload_timeout = min5`.
 
 ## UI style
 

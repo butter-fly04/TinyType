@@ -14,8 +14,6 @@ import threading
 from pathlib import Path
 from typing import Callable
 
-import numpy as np
-
 from . import models
 
 SAMPLE_RATE = 16000
@@ -160,6 +158,8 @@ def load_audio_ffmpeg(path: str | Path):
         raise RecognizerError(
             f"ffmpeg failed for {path}: {proc.stderr.decode('utf-8', 'replace').strip()}"
         )
+    import numpy as np
+
     return np.frombuffer(proc.stdout, dtype=np.float32).copy()
 
 
@@ -180,6 +180,8 @@ def transcribe_chunked(recognizer, audio) -> str:
 def transcribe_streaming_audio(recognizer, audio) -> str:
     if audio.size == 0:
         return ""
+    import numpy as np
+
     stream = recognizer.create_stream()
     chunk_len = SAMPLE_RATE // 2
     for start in range(0, audio.size, chunk_len):

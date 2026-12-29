@@ -13,7 +13,7 @@ import threading
 import time
 from pathlib import Path
 
-from PySide6.QtCore import QEvent, QRect, Qt, QTimer
+from PySide6.QtCore import QEvent, QRect, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QFont, QFontDatabase, QGuiApplication
 from PySide6.QtWidgets import (
     QAbstractItemView,
@@ -912,6 +912,11 @@ class ModelTab(QWidget):
         self.cancel_download_btn.setEnabled(False)
         self._set_status(f"Cancelling download of {self._active_name}…")
 
+    def shutdown(self) -> None:
+        """Stop timers/background work before the window widget tree is destroyed."""
+        self._timer.stop()
+        self._cancel_event.set()
+
     def _set_row_status(self, name: str, status: str) -> None:
         row = self._row_for_catalog_name(name)
         if row < 0:
@@ -1159,14 +1164,18 @@ class PasteTab(QWidget):
         layout.addWidget(paste_section)
 
         app_section, app_body = _settings_section("APPLICATION")
-        self.start_hidden_check = QCheckBox("Start hidden in the system tray")
-        self.start_hidden_check.setToolTip("Applies on the next launch")
+        self.start_minimized_check = QCheckBox("Start minimized in the system tray")
+        self.start_minimized_check.setToolTip(
+            "Applies on the next launch; no window is created until it is shown"
+        )
+        # Backwards-compatible attribute name used by older callers/tests.
+        self.start_hidden_check = self.start_minimized_check
         self.show_tray_check = QCheckBox("Show the system tray icon")
         self.autostart_check = QCheckBox("Start TinyType automatically at login")
         self.autostart_check.setToolTip(
             "Creates or removes ~/.config/autostart/tinytype.desktop (XDG autostart)"
         )
-        _add_checkbox_row(app_body, self.start_hidden_check)
+        _add_checkbox_row(app_body, self.start_minimized_check)
         _add_divider(app_body)
         _add_checkbox_row(app_body, self.show_tray_check)
         _add_divider(app_body)
@@ -1187,7 +1196,7 @@ class PasteTab(QWidget):
         self.auto_submit_key_combo.currentIndexChanged.connect(self._on_auto_submit_key_changed)
         self.script_edit.editingFinished.connect(self._on_script_edited)
         self.script_browse_btn.clicked.connect(self._browse_script)
-        self.start_hidden_check.toggled.connect(self._on_start_hidden_toggled)
+        self.start_minimized_check.toggled.connect(self._on_start_minimized_toggled)
         self.show_tray_check.toggled.connect(self._on_show_tray_toggled)
         self.autostart_check.toggled.connect(self._on_autostart_toggled)
 
@@ -1230,7 +1239,9 @@ class PasteTab(QWidget):
             idx = self.auto_submit_key_combo.findData(s.get("auto_submit_key"))
             self.auto_submit_key_combo.setCurrentIndex(idx if idx >= 0 else 0)
             self.script_edit.setText(s.get("external_script_path") or "")
-            self.start_hidden_check.setChecked(bool(s.get("start_hidden")))
+            self.start_minimized_check.setChecked(
+                bool(s.get("start_minimized") or s.get("start_hidden"))
+            )
             self.show_tray_check.setChecked(bool(s.get("show_tray")))
             self.autostart_check.setChecked(bool(s.get("autostart_enabled")))
         finally:
@@ -1325,9 +1336,11 @@ class PasteTab(QWidget):
             self.script_edit.setText(path)
             self._on_script_edited()
 
-    def _on_start_hidden_toggled(self, checked: bool) -> None:
-        if not self._loading:
-            self.controller.set_setting("start_hidden", bool(checked))
+    def _on_start_minimized_toggled(self, checked: bool) -> None:
+        if self._loading:
+            return
+        self.controller.set_setting("start_minimized", bool(checked))
+        self.controller.set_setting("start_hidden", bool(checked))
 
     def _on_show_tray_toggled(self, checked: bool) -> None:
         if not self._loading:
@@ -1897,9 +1910,9 @@ class DiagnosticsTab(QWidget):
         )
         lines.append(
             f"  shortcut={s.get('transcribe_shortcut')} activation={s.get('shortcut_activation')} "
-            f"hold_threshold={s.get('hold_threshold_ms')} ms start_hidden={s.get('start_hidden')} "
-            f"show_tray={s.get('show_tray')} autostart={s.get('autostart_enabled')} "
-            f"history_limit={s.get('history_limit')}"
+            f"hold_threshold={s.get('hold_threshold_ms')} ms start_minimized={s.get('start_minimized')} "
+            f"start_hidden={s.get('start_hidden')} show_tray={s.get('show_tray')} "
+            f"autostart={s.get('autostart_enabled')} history_limit={s.get('history_limit')}"
         )
         lines.append("")
 
@@ -1947,12 +1960,15 @@ class DiagnosticsTab(QWidget):
 
 
 class MainWindow(QMainWindow):
+    hide_to_tray = Signal(object)
+
     def __init__(self, controller: Controller, tray_available: bool = False):
         super().__init__()
         apply_theme(QApplication.instance())
         self.controller = controller
         self._tray_available = tray_available
         self._last_state = IDLE
+        self._shutdown = False
 
         self.setWindowTitle("TinyType")
         self.resize(1060, 780)
@@ -1992,6 +2008,8 @@ class MainWindow(QMainWindow):
         controller.selection_changed.connect(self.model_tab.on_selection_changed)
 
         self._on_state_changed(controller.state, controller.status)
+        if controller.last_transcript:
+            self._on_transcript(controller.last_transcript)
 
     def _build_status_panel(self) -> QWidget:
         controller = self.controller
@@ -2116,9 +2134,40 @@ class MainWindow(QMainWindow):
         self.raise_()
         self.activateWindow()
 
+    def shutdown(self) -> None:
+        """Detach from the long-lived controller before destroying this window."""
+        if self._shutdown:
+            return
+        self._shutdown = True
+        connections = (
+            (self.controller.state_changed, self._on_state_changed),
+            (self.controller.transcript_ready, self._on_transcript),
+            (self.controller.recording_progress, self._on_progress),
+            (self.controller.history_changed, self.history_tab.refresh),
+            (self.controller.models_changed, self.model_tab.refresh),
+            (self.controller.selection_changed, self.model_tab.on_selection_changed),
+            (self.controller.shortcut_status_changed, self.shortcut_tab._on_shortcut_status),
+        )
+        for signal, slot in connections:
+            try:
+                signal.disconnect(slot)
+            except (RuntimeError, TypeError):
+                pass
+        self.model_tab.shutdown()
+        for tab in (
+            self.model_tab,
+            self.paste_tab,
+            self.shortcut_tab,
+            self.history_tab,
+            self.diagnostics_tab,
+        ):
+            if hasattr(tab, "window"):
+                tab.window = None
+
     def closeEvent(self, event) -> None:  # noqa: N802 - Qt API name
         if self._tray_available and self.controller.settings.get("show_tray"):
             event.ignore()
             self.hide()
+            self.hide_to_tray.emit(self)
             return
         event.accept()

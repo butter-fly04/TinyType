@@ -32,6 +32,7 @@ def test_defaults_match_handy_linux():
     assert d["shortcut_activation"] == "push_to_talk"
     assert d["hold_threshold_ms"] == 300
     assert d["history_limit"] == 5
+    assert d["start_minimized"] is False
     assert d["start_hidden"] is False
     assert d["show_tray"] is True
     assert d["autostart_enabled"] is False

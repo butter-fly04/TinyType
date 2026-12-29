@@ -140,7 +140,8 @@ def default_settings() -> dict:
         "shortcut_activation": "push_to_talk",
         "hold_threshold_ms": 300,
         # --- app behaviour ----------------------------------------------
-        "start_hidden": False,
+        "start_minimized": False,
+        "start_hidden": False,  # legacy alias for start_minimized
         "show_tray": True,
         "autostart_enabled": False,
         "keep_recordings": False,

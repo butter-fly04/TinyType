@@ -756,6 +756,63 @@ def test_window_follows_controller_state_and_close_to_tray(qapp, tmp_path):
     window2.hide()
 
 
+def test_window_manager_destroys_hidden_window_and_recreates_it(qapp, tmp_path, monkeypatch):
+    from shiboken6 import isValid
+
+    from tinytype.app import WindowManager
+    from tinytype.ui import icons
+
+    model = make_tiny_model(tmp_path / "models")
+    settings = make_settings(tmp_path, str(model.resolve()))
+    controller, engine, recorder, pasted, clipboard = make_controller(tmp_path, settings=settings)
+    monkeypatch.setattr(downloads, "fetch_catalog", lambda *a, **k: [])
+    manager = WindowManager(controller, tray_available=True, icon=icons.app_icon())
+    try:
+        assert manager.window is None
+        manager.show_and_raise()
+        qapp.processEvents()
+        first = manager.window
+        assert first is not None and first.isVisible()
+        assert first.transcript_edit.toPlainText() == ""
+        controller.last_transcript = "kept across window recreation"
+
+        first.close()
+        qapp.processEvents()
+        assert first.isVisible() is False
+        assert wait_until(qapp, lambda: manager.window is None)
+        qapp.processEvents()
+        assert isValid(first) is False
+
+        # Controller signals must no longer target the destroyed window.
+        controller.refresh_models()
+        qapp.processEvents()
+        assert manager.window is None
+
+        manager.show_and_raise()
+        qapp.processEvents()
+        second = manager.window
+        assert second is not None and second is not first and second.isVisible()
+        assert second.transcript_edit.toPlainText() == "kept across window recreation"
+        assert second.copy_transcript_btn.isEnabled() is True
+    finally:
+        manager.shutdown()
+        qapp.processEvents()
+
+
+def test_start_minimized_requested_from_flag_or_setting(tmp_path):
+    from types import SimpleNamespace
+
+    settings = make_settings(tmp_path)
+    assert app_module.start_minimized_requested(SimpleNamespace(start_minimized=False, start_hidden=False), settings) is False
+    assert app_module.start_minimized_requested(SimpleNamespace(start_minimized=True, start_hidden=False), settings) is True
+    assert app_module.start_minimized_requested(SimpleNamespace(start_minimized=False, start_hidden=True), settings) is True
+    settings.set("start_minimized", True)
+    assert app_module.start_minimized_requested(SimpleNamespace(start_minimized=False, start_hidden=False), settings) is True
+    settings.set("start_minimized", False)
+    settings.set("start_hidden", True)
+    assert app_module.start_minimized_requested(SimpleNamespace(start_minimized=False, start_hidden=False), settings) is True
+
+
 def test_model_tab_empty_state_and_import_hide(qapp, tmp_path):
     settings = make_settings(tmp_path)
     controller, engine, recorder, pasted, clipboard = make_controller(tmp_path, settings=settings)
@@ -1203,8 +1260,13 @@ def test_shortcut_tab_and_easy_handy_settings(qapp, tmp_path, monkeypatch):
         assert st.hold_threshold_spin.isEnabled() is False
 
         pt = window.paste_tab
-        pt.start_hidden_check.setChecked(True)
+        assert pt.start_minimized_check.text() == "Start minimized in the system tray"
+        pt.start_minimized_check.setChecked(True)
+        assert settings.get("start_minimized") is True
         assert settings.get("start_hidden") is True
+        pt.start_minimized_check.setChecked(False)
+        assert settings.get("start_minimized") is False
+        assert settings.get("start_hidden") is False
         tray_events = []
         controller.tray_visibility_changed.connect(tray_events.append)
         pt.show_tray_check.setChecked(False)

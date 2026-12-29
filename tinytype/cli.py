@@ -40,7 +40,16 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Cancel the current recording/transcription in the running instance; does nothing if not running.",
     )
-    parser.add_argument("--start-hidden", action="store_true", help="Start with the main window hidden (tray icon only).")
+    parser.add_argument(
+        "--start-minimized",
+        action="store_true",
+        help="Start minimized in the system tray without creating the main window.",
+    )
+    parser.add_argument(
+        "--start-hidden",
+        action="store_true",
+        help="Alias for --start-minimized (kept for compatibility).",
+    )
     parser.add_argument("--no-tray", action="store_true", help="Disable the system tray icon.")
     parser.add_argument("--debug", action="store_true", help="Enable verbose debug logging.")
     parser.add_argument(
@@ -245,6 +254,10 @@ def _cmd_gui(args) -> int:
             return 0
         if args.cancel and not args.toggle_transcription:
             # Cancel with nothing running is a no-op.
+            return 0
+    elif getattr(args, "start_minimized", False) or getattr(args, "start_hidden", False):
+        # Starting minimized must not raise an already-running instance's window.
+        if send_command(["--start-minimized"]):
             return 0
     else:
         if send_command(["--show"]):

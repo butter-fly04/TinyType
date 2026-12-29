@@ -178,6 +178,27 @@ def test_toggle_without_running_instance_launches_gui(isolated_env, monkeypatch)
     assert seen[0].toggle_transcription is True and seen[0].no_tray is True
 
 
+def test_start_minimized_flag_does_not_raise_running_window(isolated_env, monkeypatch):
+    calls = []
+    monkeypatch.setattr(cli, "send_command", lambda argv, **kw: calls.append(list(argv)) or True)
+    assert cli.main(["--start-minimized"]) == 0
+    assert calls == [["--start-minimized"]]
+    calls.clear()
+    assert cli.main(["--start-hidden"]) == 0
+    assert calls == [["--start-minimized"]]
+
+
+def test_start_minimized_without_running_instance_launches_gui(isolated_env, monkeypatch):
+    from tinytype import app as app_module
+
+    monkeypatch.setattr(cli, "send_command", lambda argv, **kw: False)
+    seen = []
+    monkeypatch.setattr(app_module, "run_gui", lambda args: seen.append(args) or 0)
+    assert cli.main(["--start-minimized"]) == 0
+    assert len(seen) == 1
+    assert seen[0].start_minimized is True
+
+
 def test_forwarding_over_real_unix_socket(isolated_env):
     received = []
     server = CommandServer(lambda argv: received.append(argv))

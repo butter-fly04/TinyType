@@ -19,7 +19,7 @@ from PySide6.QtWidgets import QApplication, QSystemTrayIcon
 from . import audio, global_shortcut, models, paste
 from .config import APP_NAME, MODEL_UNLOAD_SECONDS, VERSION, Settings
 from .qt_clipboard import QtClipboard, QtClipboardBridge
-from .recognizer import RecognizerEngine
+from .recognizer import RecognizerEngine, _trim_native_heap
 from .single_instance import CommandServer, send_command
 from .ui import icons
 
@@ -725,6 +725,89 @@ def _configure_platform_theme() -> None:
         os.environ["QT_QPA_PLATFORMTHEME"] = "xdgdesktopportal"
 
 
+class WindowManager:
+    """Own the main window only while it is visible.
+
+    Closing to the tray destroys the whole widget tree; showing the app again
+    builds a fresh window from the resident controller and settings.  Starting
+    minimized never imports or constructs the main window at all.
+    """
+
+    def __init__(self, controller: Controller, *, tray_available: bool, icon: QIcon):
+        self._controller = controller
+        self._tray_available = tray_available
+        self._icon = icon
+        self._window = None
+
+    @property
+    def window(self):
+        return self._window
+
+    def _ensure_window(self):
+        if self._window is None:
+            from .ui.main_window import MainWindow
+
+            self._controller.refresh_models()
+            window = MainWindow(self._controller, tray_available=self._tray_available)
+            window.setWindowIcon(self._icon)
+            window.hide_to_tray.connect(self._on_hide_to_tray)
+            self._window = window
+            # Merge downloaded-catalog information from Hugging Face when the
+            # window is first opened; the table already shows the built-in list.
+            window.model_tab.refresh_catalog()
+        return self._window
+
+    def show_and_raise(self) -> None:
+        self._ensure_window().show_and_raise()
+
+    def set_icon(self, icon: QIcon) -> None:
+        self._icon = icon
+        if self._window is not None:
+            self._window.setWindowIcon(icon)
+
+    def _on_hide_to_tray(self, window) -> None:
+        if window is not self._window:
+            return
+        # Let closeEvent/signal delivery return before deleting this window.
+        QTimer.singleShot(0, lambda w=window: self._destroy_hidden(w))
+
+    def _destroy_hidden(self, window) -> None:
+        if window is not self._window or window.isVisible():
+            return
+        self._window = None
+        try:
+            window.shutdown()
+        finally:
+            window.deleteLater()
+            QTimer.singleShot(0, self._reclaim_memory)
+
+    @staticmethod
+    def _reclaim_memory() -> None:
+        import gc
+
+        gc.collect()
+        _trim_native_heap()
+
+    def shutdown(self) -> None:
+        window, self._window = self._window, None
+        if window is None:
+            return
+        try:
+            window.shutdown()
+        finally:
+            window.hide()
+            window.deleteLater()
+
+
+def start_minimized_requested(args, settings: Settings) -> bool:
+    return bool(
+        getattr(args, "start_minimized", False)
+        or getattr(args, "start_hidden", False)
+        or settings.get("start_minimized")
+        or settings.get("start_hidden")
+    )
+
+
 def run_gui(args) -> int:
     set_process_name("tinytype")
     _configure_platform_theme()
@@ -738,8 +821,6 @@ def run_gui(args) -> int:
     app_icon = icons.app_icon()
     qapp.setWindowIcon(app_icon)
 
-    from .ui.main_window import MainWindow
-
     settings = Settings()
     clipboard, bridge = _make_clipboard()
     controller = Controller(settings=settings, clipboard=clipboard)
@@ -749,11 +830,7 @@ def run_gui(args) -> int:
         and settings.get("show_tray")
         and QSystemTrayIcon.isSystemTrayAvailable()
     )
-    window = MainWindow(controller, tray_available=tray_ok)
-    window.setWindowIcon(app_icon)
-    # Merge downloaded-catalog information in from Hugging Face once the
-    # window is up; the list already shows the built-in catalog immediately.
-    window.model_tab.refresh_catalog()
+    window = WindowManager(controller, tray_available=tray_ok, icon=app_icon)
 
     # --- single instance --------------------------------------------------
     server = CommandServer(controller.command_queue.put)
@@ -833,7 +910,7 @@ def run_gui(args) -> int:
     def on_app_state(state: str, status: str) -> None:
         icon = icons.app_icon(state == RECORDING)
         qapp.setWindowIcon(icon)
-        window.setWindowIcon(icon)
+        window.set_icon(icon)
 
     controller.state_changed.connect(on_app_state)
     controller.show_window_requested.connect(window.show_and_raise)
@@ -864,15 +941,13 @@ def run_gui(args) -> int:
     # Startup status reflects the real state (e.g. "select a model").
     controller.state_changed.emit(controller.state, controller.status)
 
-    hidden = bool(
-        (getattr(args, "start_hidden", False) or settings.get("start_hidden")) and tray_ok
-    )
-    if not hidden:
-        window.show()
+    minimized = start_minimized_requested(args, settings) and tray_ok
+    if not minimized:
+        window.show_and_raise()
     elif tray is not None:
         tray.showMessage(
             "TinyType",
-            "TinyType started hidden. Use the tray icon or your shortcut to record.",
+            "TinyType started minimized. Use the tray icon or your shortcut to record.",
             QSystemTrayIcon.MessageIcon.Information,
             3000,
         )
@@ -880,6 +955,7 @@ def run_gui(args) -> int:
     def cleanup() -> None:
         poll_timer.stop()
         controller.shutdown()
+        window.shutdown()
         server.stop()
         if tray is not None:
             tray.hide()

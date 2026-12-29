@@ -199,6 +199,13 @@ macOS/Windows only. See "Tooling notes" below.
   did not appear in `~/.local/share/klipper/history3.sqlite` after 1.1 s, and the saved
   original clipboard restored intact. Explicit Copy buttons and `copy_to_clipboard` paste
   handling still leave normal clipboard entries.
+- **Background-memory lifecycle**: starting minimized never imports/constructs the
+  `MainWindow`; closing to the tray destroys the entire window widget tree, disconnects
+  long-lived controller signals, cancels UI timers/downloads, reclaims Python/native
+  allocator pages, and the next show recreates the window from settings/controller.
+  `--start-minimized` and the "Start minimized in the system tray" setting are added;
+  `start_hidden` / `--start-hidden` remain compatible aliases. `numpy` is imported
+  lazily only when audio decoding needs it, reducing the resident tray-only footprint.
 - **M16/M17 verification**: full offscreen suite passes with the sidebar layout (original
   controls retained, merged installed/catalog list with inline downloads, section header
   and full-row rendered hover, 12-row table height, auto-height shortcut instructions,
