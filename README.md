@@ -106,10 +106,10 @@ Standard directories used:
   `--start-hidden` starts in the tray. (Update checking is not included because
   TinyType has no updater/update feed.)
 - **Icon and listening state** — a large, near-square outlined voice bubble with
-  waveform bars in the Live Caption palette (occupying about 88% of the icon
-  canvas, like Live Caption). The application icon has transparent surroundings
-  and fills only the bubble interior with `#2f3439` behind the white outline
-  and bars. The tray icon is a monochrome, unfilled outline (`#eeeeee` on dark
+  waveform bars in the Live Caption palette (about 88% of the canvas width and
+  81% height, slightly wider than tall like Live Caption). The application icon
+  has transparent surroundings and fills only the bubble interior with `#2f3439`
+  behind the white outline and bars. The tray icon is a monochrome, unfilled outline (`#eeeeee` on dark
   panels, `#191919` on light ones). While listening/recording, the same
   silhouette turns Live Caption red (`#c42828`) in both the tray and window
   icon so the state is recognizable at a glance.

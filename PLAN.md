@@ -95,6 +95,9 @@ macOS/Windows only. See "Tooling notes" below.
       a 56x56 outer footprint (88% of the 64 px canvas, 4 px margins) with a taller body
       and waveform like Live Caption's near-square icon; removed the version label from
       the tray menu and the version from the tray tooltip; tests updated.
+- [x] **M13 Slightly shorter icon proportions** — trimmed the bubble height to an
+      approximately 56x52 footprint (slightly wider than tall, matching Live Caption's
+      221x211 shape) and tightened the waveform bars; tests assert the aspect ratio.
 
 ## Tooling notes / known gaps (updated as we go)
 
@@ -145,6 +148,9 @@ macOS/Windows only. See "Tooling notes" below.
   outside the bubble and only-inside fill for the app icon, unfilled monochrome tray outline
   in dark/light themes, and red listening/recording state for tray and app icons.
   M12 adds bounds checks (large, near-square footprint) and verifies the tray menu has
-  no version entry.
+  no version entry; M13 tunes the footprint to about 56x52 (slightly wider than tall).
+- **`kwtype` vs TinyType**: `~/.local/bin/kwtype` is the separate KWtype CLI helper
+  (Sporif/KWtype, MIT) built for KDE Wayland direct typing. TinyType invokes it only as
+  an optional text-injection tool; TinyType's own launcher is `~/.local/bin/tinytype`.
 - Not implemented (deliberately, v1): live streaming preview/overlay, sound feedback, LLM
   post-processing, app updater, deleting downloaded models from the UI.

@@ -35,22 +35,22 @@ LISTENING_RED = "#c42828"
 def _bubble_path() -> QPainterPath:
     """Speech bubble with a bottom-left tail, in a 64x64 coordinate grid.
 
-    The outer bounds (including the 4 px stroke) are 56x56, leaving 4 px on
-    every side: a near-square silhouette like the Live Caption icon.
+    The outer bounds (including the 4 px stroke) are about 56x52: slightly
+    wider than tall, matching the Live Caption icon's near-square proportions.
     """
     path = QPainterPath()
-    path.moveTo(14, 6)
-    path.lineTo(50, 6)
-    path.cubicTo(54.418, 6, 58, 9.582, 58, 14)
+    path.moveTo(14, 8)
+    path.lineTo(50, 8)
+    path.cubicTo(54.418, 8, 58, 11.582, 58, 16)
     path.lineTo(58, 35)
     path.cubicTo(58, 39.418, 54.418, 43, 50, 43)
     path.lineTo(29, 43)
-    path.lineTo(15, 58)
+    path.lineTo(15, 56)
     path.lineTo(15, 43)
     path.lineTo(14, 43)
     path.cubicTo(9.582, 43, 6, 39.418, 6, 35)
-    path.lineTo(6, 14)
-    path.cubicTo(6, 9.582, 9.582, 6, 14, 6)
+    path.lineTo(6, 16)
+    path.cubicTo(6, 11.582, 9.582, 8, 14, 8)
     path.closeSubpath()
     return path
 
@@ -58,11 +58,11 @@ def _bubble_path() -> QPainterPath:
 def _bars_path() -> QPainterPath:
     """Three rounded waveform bars centred inside the bubble."""
     path = QPainterPath()
-    path.moveTo(22, 18)
+    path.moveTo(22, 20)
     path.lineTo(22, 31)
-    path.moveTo(32, 12)
-    path.lineTo(32, 37)
-    path.moveTo(42, 16)
+    path.moveTo(32, 15)
+    path.lineTo(32, 36)
+    path.moveTo(42, 18)
     path.lineTo(42, 33)
     return path
 
