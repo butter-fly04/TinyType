@@ -724,7 +724,7 @@ def run_gui(args) -> int:
         from .ui.tray_menu import TrayMenu
 
         tray = QSystemTrayIcon(icons.tray_icon(False), qapp)
-        tray.setToolTip(f"TinyType v{VERSION}")
+        tray.setToolTip("TinyType")
         menu = TrayMenu(controller, window, qapp.quit)
         tray.setContextMenu(menu)
 

@@ -91,6 +91,10 @@ macOS/Windows only. See "Tooling notes" below.
       outline/bars, while the tray icon is a monochrome unfilled outline (`#eeeeee` dark /
       `#191919` light); listening/recording turns the same silhouette red (`#c42828`) in the
       tray and window icon; regression tests in `tests/test_icons.py`.
+- [x] **M12 Larger square icon & no tray version label** — enlarged the voice bubble to
+      a 56x56 outer footprint (88% of the 64 px canvas, 4 px margins) with a taller body
+      and waveform like Live Caption's near-square icon; removed the version label from
+      the tray menu and the version from the tray tooltip; tests updated.
 
 ## Tooling notes / known gaps (updated as we go)
 
@@ -140,5 +144,7 @@ macOS/Windows only. See "Tooling notes" below.
 - **M11 verification**: icon tests check the Live Caption SVG palette, transparent pixels
   outside the bubble and only-inside fill for the app icon, unfilled monochrome tray outline
   in dark/light themes, and red listening/recording state for tray and app icons.
+  M12 adds bounds checks (large, near-square footprint) and verifies the tray menu has
+  no version entry.
 - Not implemented (deliberately, v1): live streaming preview/overlay, sound feedback, LLM
   post-processing, app updater, deleting downloaded models from the UI.

@@ -95,7 +95,7 @@ Standard directories used:
 - **Diagnostics tab** — session type, detected helper tools, X11 XTest status,
   global shortcut status, effective paste/direct tool chains, paths, settings
   and warnings.
-- **Tray** — right-click menu modelled on Handy's: version label, Start/Stop
+- **Tray** — right-click menu modelled on Handy's: Start/Stop
   Recording, Copy Last Transcript, model submenu (single-select checked list;
   its label shows the active model name and updates immediately when the model
   changes), Unload Model, Language submenu (when the model supports languages),
@@ -105,8 +105,9 @@ Standard directories used:
   available; `--no-tray` or unavailable tray makes closing quit.
   `--start-hidden` starts in the tray. (Update checking is not included because
   TinyType has no updater/update feed.)
-- **Icon and listening state** — an outlined voice bubble with waveform bars in
-  the Live Caption palette. The application icon has transparent surroundings
+- **Icon and listening state** — a large, near-square outlined voice bubble with
+  waveform bars in the Live Caption palette (occupying about 88% of the icon
+  canvas, like Live Caption). The application icon has transparent surroundings
   and fills only the bubble interior with `#2f3439` behind the white outline
   and bars. The tray icon is a monochrome, unfilled outline (`#eeeeee` on dark
   panels, `#191919` on light ones). While listening/recording, the same

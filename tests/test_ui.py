@@ -961,7 +961,6 @@ def test_tray_menu_idle_matches_handy_options(qapp, tmp_path):
         menu = TrayMenu(controller, window, lambda: quits.append(True))
         texts = _action_texts(menu)
         assert texts == [
-            f"TinyType v{app_module.VERSION}",
             "Start Recording",
             "Copy Last Transcript",
             "sherpa-onnx-whisper-tiny",
@@ -971,7 +970,7 @@ def test_tray_menu_idle_matches_handy_options(qapp, tmp_path):
             "Quit",
         ]
         actions = [a for a in menu.actions() if not a.isSeparator()]
-        assert actions[0].isEnabled() is False
+        assert actions[0].isEnabled() is True
         assert actions[-1].shortcut().toString() == "Ctrl+Q"
         assert actions[-2].shortcut().toString() == "Ctrl+,"
 
@@ -985,7 +984,7 @@ def test_tray_menu_idle_matches_handy_options(qapp, tmp_path):
         model_actions[1].trigger()
         assert settings.get("model_path") == str(tiny.resolve())
         menu.rebuild()
-        assert _action_texts(menu)[3] == "zz.tzf"
+        assert _action_texts(menu)[2] == "zz.tzf"
 
         # Copy Last Transcript uses the latest transcript (history fallback).
         settings.add_history("tray history text")
@@ -1042,7 +1041,6 @@ def test_tray_menu_idle_matches_handy_options(qapp, tmp_path):
         menu.rebuild()
         busy_texts = _action_texts(menu)
         assert busy_texts == [
-            f"TinyType v{app_module.VERSION}",
             "Stop & Transcribe",
             "Cancel",
             "Copy Last Transcript",
@@ -1230,7 +1228,7 @@ def test_tray_model_and_language_submenus_single_select_and_label_update(qapp, t
         assert [a.isChecked() for a in menu._model_menu.actions()] == [False, False, True]
         assert sum(a.isChecked() for a in menu._model_menu.actions()) == 1
         qapp.processEvents()
-        assert _action_texts(menu)[3] == whisper.name
+        assert _action_texts(menu)[2] == whisper.name
         assert sum(a.isChecked() for a in menu._model_menu.actions()) == 1
 
         # Clicking the already active model keeps it checked (no toggle-off) and
@@ -1245,7 +1243,7 @@ def test_tray_model_and_language_submenus_single_select_and_label_update(qapp, t
         assert menu._model_menu_action.text() == "b.tzf"
         assert [a.isChecked() for a in menu._model_menu.actions()] == [False, True, False]
         qapp.processEvents()
-        assert _action_texts(menu)[3] == "b.tzf"
+        assert _action_texts(menu)[2] == "b.tzf"
         assert [a.isChecked() for a in menu._model_menu.actions()] == [False, True, False]
 
         # Language submenu is also exclusive and updates its label in place.
@@ -1272,7 +1270,6 @@ def test_tray_model_and_language_submenus_single_select_and_label_update(qapp, t
         assert controller.state == RECORDING
         qapp.processEvents()
         assert _action_texts(menu) == [
-            f"TinyType v{app_module.VERSION}",
             "Stop & Transcribe",
             "Cancel",
             "Copy Last Transcript",
@@ -1281,8 +1278,8 @@ def test_tray_model_and_language_submenus_single_select_and_label_update(qapp, t
         ]
         controller.cancel()
         qapp.processEvents()
-        assert _action_texts(menu)[3] == whisper.name
-        assert _action_texts(menu)[1] == "Start Recording"
+        assert _action_texts(menu)[2] == whisper.name
+        assert _action_texts(menu)[0] == "Start Recording"
     finally:
         window.close()
 

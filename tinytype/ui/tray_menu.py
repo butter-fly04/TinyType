@@ -10,7 +10,6 @@ from PySide6.QtWidgets import QMenu
 
 from .. import models
 from ..app import IDLE, RECORDING
-from ..config import VERSION
 
 log = logging.getLogger("tinytype.tray")
 
@@ -112,10 +111,6 @@ class TrayMenu(QMenu):
         controller = self.controller
         state = controller.state
         busy = state != IDLE
-
-        version = self.addAction(f"TinyType v{VERSION}")
-        version.setEnabled(False)
-        self.addSeparator()
 
         if busy:
             toggle = self.addAction(
