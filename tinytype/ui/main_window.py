@@ -1213,8 +1213,44 @@ class MainWindow(QMainWindow):
         central = QWidget()
         self.setCentralWidget(central)
         root = QVBoxLayout(central)
-        root.setContentsMargins(16, 14, 16, 14)
+        root.setContentsMargins(16, 12, 16, 14)
         root.setSpacing(10)
+
+        # The status, recording controls and last transcript live on the Model
+        # page, leaving the tab bar at the top so all other pages get the full
+        # window height.
+        self.status_panel = self._build_status_panel()
+
+        self.tabs = QTabWidget()
+        self.model_tab = ModelTab(controller, self)
+        self.paste_tab = PasteTab(controller, self)
+        self.shortcut_tab = ShortcutTab(controller, self)
+        self.history_tab = HistoryTab(controller, self)
+        self.diagnostics_tab = DiagnosticsTab(controller, self)
+        self.tabs.addTab(self.model_tab, "Model")
+        self.tabs.addTab(self.paste_tab, "Paste && Input")
+        self.tabs.addTab(self.shortcut_tab, "Shortcut")
+        self.tabs.addTab(self.history_tab, "History")
+        self.tabs.addTab(self.diagnostics_tab, "Diagnostics")
+        self.tabs.currentChanged.connect(self._on_tab_changed)
+        self.model_tab.layout().insertWidget(0, self.status_panel)
+        root.addWidget(self.tabs, 1)
+
+        controller.state_changed.connect(self._on_state_changed)
+        controller.transcript_ready.connect(self._on_transcript)
+        controller.recording_progress.connect(self._on_progress)
+        controller.history_changed.connect(self.history_tab.refresh)
+        controller.models_changed.connect(self.model_tab.refresh)
+        controller.selection_changed.connect(self.model_tab.on_selection_changed)
+
+        self._on_state_changed(controller.state, controller.status)
+
+    def _build_status_panel(self) -> QWidget:
+        controller = self.controller
+        panel = QWidget()
+        layout = QVBoxLayout(panel)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(10)
 
         # Header
         header = QHBoxLayout()
@@ -1238,7 +1274,7 @@ class MainWindow(QMainWindow):
         self.cancel_btn.clicked.connect(controller.cancel)
         header.addWidget(self.toggle_btn)
         header.addWidget(self.cancel_btn)
-        root.addLayout(header)
+        layout.addLayout(header)
 
         # Recording progress row
         self.recording_row = QWidget()
@@ -1254,7 +1290,7 @@ class MainWindow(QMainWindow):
         rec_layout.addWidget(QLabel("Input level"))
         rec_layout.addWidget(self.level_bar, 1)
         rec_layout.addWidget(self.duration_label)
-        root.addWidget(self.recording_row)
+        layout.addWidget(self.recording_row)
         self.recording_row.setVisible(False)
 
         hint = QLabel(
@@ -1263,7 +1299,7 @@ class MainWindow(QMainWindow):
         )
         hint.setWordWrap(True)
         hint.setStyleSheet("color: palette(mid);")
-        root.addWidget(hint)
+        layout.addWidget(hint)
 
         # Last transcript
         transcript_group = QGroupBox("Last transcript")
@@ -1282,31 +1318,8 @@ class MainWindow(QMainWindow):
         t_row.addWidget(self.copy_transcript_btn)
         t_row.addWidget(self.paste_label, 1)
         t_layout.addLayout(t_row)
-        root.addWidget(transcript_group)
-
-        # Tabs
-        self.tabs = QTabWidget()
-        self.model_tab = ModelTab(controller, self)
-        self.paste_tab = PasteTab(controller, self)
-        self.shortcut_tab = ShortcutTab(controller, self)
-        self.history_tab = HistoryTab(controller, self)
-        self.diagnostics_tab = DiagnosticsTab(controller, self)
-        self.tabs.addTab(self.model_tab, "Model")
-        self.tabs.addTab(self.paste_tab, "Paste && Input")
-        self.tabs.addTab(self.shortcut_tab, "Shortcut")
-        self.tabs.addTab(self.history_tab, "History")
-        self.tabs.addTab(self.diagnostics_tab, "Diagnostics")
-        self.tabs.currentChanged.connect(self._on_tab_changed)
-        root.addWidget(self.tabs, 1)
-
-        controller.state_changed.connect(self._on_state_changed)
-        controller.transcript_ready.connect(self._on_transcript)
-        controller.recording_progress.connect(self._on_progress)
-        controller.history_changed.connect(self.history_tab.refresh)
-        controller.models_changed.connect(self.model_tab.refresh)
-        controller.selection_changed.connect(self.model_tab.on_selection_changed)
-
-        self._on_state_changed(controller.state, controller.status)
+        layout.addWidget(transcript_group)
+        return panel
 
     # ---------------------------------------------------------------- slots
     def _on_state_changed(self, state: str, status: str) -> None:

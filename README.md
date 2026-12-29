@@ -58,9 +58,12 @@ Standard directories used:
 
 ## Using TinyType
 
-- **Model tab** — pick a model, download one, import one, refresh, remove from
-  the list (without deleting files). **Download models…** lists TinyASR models
-  from [TelegramMessenger/TinyASR](https://huggingface.co/TelegramMessenger/TinyASR/tree/main/models),
+- **Model tab** — the tabs sit at the top of the window; the Model page holds
+  the title, current status, Start/Stop and Cancel buttons, input level,
+  shortcut hint and Last transcript box, followed by model selection. Pick a
+  model, download one, import one, refresh, remove from the list (without
+  deleting files). **Download models…** lists TinyASR models from
+  [TelegramMessenger/TinyASR](https://huggingface.co/TelegramMessenger/TinyASR/tree/main/models),
   downloads the selected file with progress/cancel into the standard models
   directory, verifies its SHA-256 when Hugging Face provides it, adds the model
   to the list and selects it. Options: language (where the model supports it),
@@ -93,8 +96,9 @@ Standard directories used:
   global shortcut status, effective paste/direct tool chains, paths, settings
   and warnings.
 - **Tray** — right-click menu modelled on Handy's: version label, Start/Stop
-  Recording, Copy Last Transcript, model submenu (checkable list of models),
-  Unload Model, Language submenu (when the model supports languages),
+  Recording, Copy Last Transcript, model submenu (single-select checked list;
+  its label shows the active model name and updates immediately when the model
+  changes), Unload Model, Language submenu (when the model supports languages),
   Settings… (`Ctrl+,`) and Quit (`Ctrl+Q`); while recording/transcribing it
   switches to Cancel, Stop & Transcribe (recording only), Copy Last Transcript,
   Settings… and Quit. Closing the window hides to the tray when a tray is

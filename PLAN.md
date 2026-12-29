@@ -79,6 +79,12 @@ macOS/Windows only. See "Tooling notes" below.
       (`tinytype/downloads.py`, `tinytype/ui/download_dialog.py`); default model scan dir is
       now the XDG data directory (`$XDG_DATA_HOME/tinytype/models`), while existing custom
       scan dirs keep working and downloaded models register that directory automatically.
+- [x] **M10 Tray single-select model menu & tab layout cleanup** — model and language
+      submenus use exclusive `QActionGroup`s, update check marks and submenu labels in place
+      from controller signals (including tray backends without `aboutToShow` / DBus menus),
+      and rebuild on the next event-loop turn; main window puts the tab bar at the top and
+      moves the title/status, Start/Stop, Cancel, input level, hint and Last transcript into
+      the Model page.
 
 ## Tooling notes / known gaps (updated as we go)
 
@@ -121,5 +127,9 @@ macOS/Windows only. See "Tooling notes" below.
   returned 38 TinyASR `.tzf.gz` models with sizes/SHA-256; XDG model dir
   (`~/.local/share/tinytype/models`) is created on download. Handy's "Check for Updates..."
   is omitted because TinyType has no updater/update feed.
+- **M10 verification**: tests confirm model/language submenus stay single-select, the Model
+  submenu label updates immediately from tray or main-window selection, signal-driven menu
+  updates work without `aboutToShow`, and the tab widget is the only top-level window item
+  with status/recording/Last transcript controls inside the Model page.
 - Not implemented (deliberately, v1): live streaming preview/overlay, sound feedback, LLM
   post-processing, app updater, deleting downloaded models from the UI.

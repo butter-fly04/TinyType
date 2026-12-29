@@ -1204,3 +1204,137 @@ def test_model_tab_has_download_button_and_empty_hint(qapp, tmp_path, monkeypatc
         assert "Models dir:" in dt.view.toPlainText()
     finally:
         window.close()
+
+
+def test_tray_model_and_language_submenus_single_select_and_label_update(qapp, tmp_path):
+    from tinytype.ui.tray_menu import TrayMenu, language_display_name
+
+    scan = tmp_path / "models"
+    a = make_tiny_model(scan, "a.tzf")
+    b = make_tiny_model(scan, "b.tzf")
+    whisper = make_whisper_model(scan)
+    settings = make_settings(tmp_path, str(a.resolve()))
+    controller, engine, recorder, pasted, clipboard = make_controller(tmp_path, settings=settings)
+    window = MainWindow(controller, tray_available=True)
+    try:
+        menu = TrayMenu(controller, window, lambda: None)
+        assert menu._model_menu is not None
+        assert menu._model_menu_action.text() == "a.tzf"
+        model_actions = menu._model_menu.actions()
+        assert [a.isChecked() for a in model_actions] == [True, False, False]
+
+        # Selecting a model checks only it and renames the Model submenu at once.
+        model_actions[2].trigger()
+        assert settings.get("model_path") == str(whisper.resolve())
+        assert menu._model_menu_action.text() == whisper.name
+        assert [a.isChecked() for a in menu._model_menu.actions()] == [False, False, True]
+        assert sum(a.isChecked() for a in menu._model_menu.actions()) == 1
+        qapp.processEvents()
+        assert _action_texts(menu)[3] == whisper.name
+        assert sum(a.isChecked() for a in menu._model_menu.actions()) == 1
+
+        # Clicking the already active model keeps it checked (no toggle-off) and
+        # does not tick another model.
+        menu._model_menu.actions()[2].trigger()
+        assert sum(a.isChecked() for a in menu._model_menu.actions()) == 1
+        assert menu._model_menu.actions()[2].isChecked() is True
+
+        # Selecting a model from the main window also updates the tray menu
+        # immediately, without waiting for aboutToShow.
+        controller.select_model(str(b.resolve()))
+        assert menu._model_menu_action.text() == "b.tzf"
+        assert [a.isChecked() for a in menu._model_menu.actions()] == [False, True, False]
+        qapp.processEvents()
+        assert _action_texts(menu)[3] == "b.tzf"
+        assert [a.isChecked() for a in menu._model_menu.actions()] == [False, True, False]
+
+        # Language submenu is also exclusive and updates its label in place.
+        controller.select_model(str(whisper.resolve()))
+        assert wait_until(qapp, lambda: menu._language_menu is not None)
+        lang_action = _action_by_text(menu, "Language (")
+        lang_menu = lang_action.menu()
+        assert lang_action.text() == "Language (Auto)"
+        checkable = [a for a in lang_menu.actions() if a.isCheckable()]
+        assert sum(a.isChecked() for a in checkable) == 1
+        russian = next(a for a in checkable if a.toolTip() == "ru")
+        russian.trigger()
+        assert settings.get("language") == "ru"
+        assert menu._language_menu_action.text() == f"Language ({language_display_name('ru')})"
+        checkable = [a for a in menu._language_menu.actions() if a.isCheckable()]
+        assert sum(a.isChecked() for a in checkable) == 1
+        assert next(a for a in checkable if a.toolTip() == "ru").isChecked() is True
+        qapp.processEvents()
+        assert menu._language_menu_action.text() == f"Language ({language_display_name('ru')})"
+
+        # Controller state changes refresh the busy/idle menu through signals
+        # even when the tray never emits aboutToShow.
+        controller.toggle()
+        assert controller.state == RECORDING
+        qapp.processEvents()
+        assert _action_texts(menu) == [
+            f"TinyType v{app_module.VERSION}",
+            "Stop & Transcribe",
+            "Cancel",
+            "Copy Last Transcript",
+            "Settings…",
+            "Quit",
+        ]
+        controller.cancel()
+        qapp.processEvents()
+        assert _action_texts(menu)[3] == whisper.name
+        assert _action_texts(menu)[1] == "Start Recording"
+    finally:
+        window.close()
+
+
+def test_main_window_tabs_at_top_and_status_controls_on_model_page(qapp, tmp_path):
+    model = make_tiny_model(tmp_path / "models")
+    settings = make_settings(tmp_path, str(model.resolve()))
+    controller, engine, recorder, pasted, clipboard = make_controller(tmp_path, settings=settings)
+    window = MainWindow(controller, tray_available=False)
+    try:
+        window.show()
+        qapp.processEvents()
+        root = window.centralWidget().layout()
+        assert root.count() == 1
+        assert root.itemAt(0).widget() is window.tabs
+
+        mt = window.model_tab
+        assert mt.layout().itemAt(0).widget() is window.status_panel
+        for widget in (
+            window.status_label,
+            window.toggle_btn,
+            window.cancel_btn,
+            window.recording_row,
+            window.transcript_edit,
+            window.copy_transcript_btn,
+            window.paste_label,
+        ):
+            assert mt.isAncestorOf(widget)
+
+        tabbar_y = window.tabs.tabBar().mapTo(
+            window, window.tabs.tabBar().rect().topLeft()
+        ).y()
+        status_y = window.status_label.mapTo(
+            window, window.status_label.rect().topLeft()
+        ).y()
+        assert tabbar_y < status_y
+
+        # Other pages no longer sit below the status/controls block.
+        window.tabs.setCurrentWidget(window.paste_tab)
+        qapp.processEvents()
+        assert window.toggle_btn.isVisible() is False
+        assert not window.paste_tab.isAncestorOf(window.toggle_btn)
+        window.tabs.setCurrentWidget(mt)
+        qapp.processEvents()
+        assert window.toggle_btn.isVisible() is True
+
+        # Controls moved into the Model page still drive the controller.
+        window.toggle_btn.click()
+        assert controller.state == RECORDING
+        assert window.toggle_btn.text() == "Stop & Transcribe"
+        window.cancel_btn.click()
+        assert controller.state == IDLE
+        assert window.toggle_btn.text() == "Start Recording"
+    finally:
+        window.close()

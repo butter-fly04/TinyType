@@ -67,6 +67,7 @@ class Controller(QObject):
     job_finished = Signal(object)
     shortcut_status_changed = Signal(str, bool)  # message, is_active
     tray_visibility_changed = Signal(bool)
+    setting_changed = Signal(str, object)  # setting key, new value
 
     def __init__(
         self,
@@ -198,6 +199,7 @@ class Controller(QObject):
     def set_setting(self, key: str, value) -> None:
         before = self.settings.get(key)
         self.settings.set(key, value)
+        self.setting_changed.emit(key, value)
         if key == "model_path":
             self.selection_changed.emit(self.selected_model())
         elif key == "transcribe_shortcut" and self._shortcuts_enabled:
