@@ -9,7 +9,7 @@ from PySide6.QtGui import QGuiApplication, QPalette
 from PySide6.QtWidgets import QApplication, QComboBox, QFrame, QGroupBox, QLabel, QPushButton
 
 from tinytype import app as app_module
-from tinytype import audio, models, paste
+from tinytype import audio, downloads, models, paste
 from tinytype.app import Controller, IDLE, RECORDING, TRANSCRIBING
 from tinytype.config import Settings
 from tinytype.qt_clipboard import QtClipboard, QtClipboardBridge
@@ -496,11 +496,15 @@ def test_window_construction_tabs_and_settings_persistence(qapp, tmp_path):
         assert window.toggle_btn.text() == "Start Recording"
         assert window.cancel_btn.isEnabled() is False
 
-        # Single discovered model is auto-selected.
+        # Single discovered model is auto-selected and appears in the merged
+        # installed + downloadable model list.
         assert settings.get("model_path") == str(whisper.resolve())
-        assert window.model_tab.table.rowCount() == 1
-        assert window.model_tab.table.item(0, 0).text() == whisper.name
-        assert icon_has_visible_pixels(window.model_tab.table.item(0, 0).icon())
+        mt = window.model_tab
+        row = mt.find_model_row(whisper.name, source="local")
+        assert row >= 0
+        assert mt.table.item(row, 0).text() == whisper.name
+        assert icon_has_visible_pixels(mt.table.item(row, 0).icon())
+        assert mt.find_model_row("en-ru-uk.tzf.gz", source="catalog") >= 0
         assert window.model_tab.language_combo.isEnabled()
         assert window.model_tab.language_combo.count() == len(models.WHISPER_LANGUAGES) + 1
         assert window.model_tab.language_combo.itemData(0) == ""
@@ -671,10 +675,13 @@ def test_model_tab_empty_state_and_import_hide(qapp, tmp_path):
     window = MainWindow(controller, tray_available=False)
     try:
         mt = window.model_tab
-        assert mt.table.rowCount() == 0
-        assert mt.table.isHidden() is True
-        assert mt.empty_label.isHidden() is False
-        assert "No models found" in mt.empty_label.text()
+        fallback_count = len(downloads.fallback_catalog())
+        # With no local models the merged list still shows downloadable TinyASR
+        # models from the built-in catalog.
+        assert mt.table.rowCount() == fallback_count
+        assert mt.table.isHidden() is False
+        assert mt.find_model_row("en-ru-uk.tzf.gz", source="catalog") >= 0
+        assert not hasattr(mt, "empty_label")
         assert not hasattr(mt, "path_label")
         assert mt.table.property("embedded") is True
         assert mt.language_combo.isEnabled() is False
@@ -684,16 +691,17 @@ def test_model_tab_empty_state_and_import_hide(qapp, tmp_path):
         model = make_tiny_model(imported_dir, "outside.tzf")
         controller.import_model(str(model))
         qapp.processEvents()
-        assert mt.table.rowCount() == 1
-        assert mt.table.isHidden() is False
-        assert mt.empty_label.isHidden() is True
-        assert icon_has_visible_pixels(mt.table.item(0, 0).icon())
+        row = mt.find_model_row("outside.tzf", source="local")
+        assert row >= 0
+        assert mt.table.rowCount() == fallback_count + 1
+        assert icon_has_visible_pixels(mt.table.item(row, 0).icon())
         assert mt.remove_btn.isEnabled() is True
         assert mt.language_combo.isEnabled() is False  # fake .tzf has unreadable metadata
 
         mt._remove_selected()
         qapp.processEvents()
-        assert mt.table.rowCount() == 0
+        assert mt.find_model_row("outside.tzf") < 0
+        assert mt.table.rowCount() == fallback_count
         assert settings.get("model_path") == ""
         assert settings.get("hidden_models") == [str(model.resolve())]
     finally:
@@ -709,26 +717,36 @@ def test_model_tab_selecting_row_updates_controller(qapp, tmp_path):
     window = MainWindow(controller, tray_available=False)
     try:
         mt = window.model_tab
-        assert mt.table.rowCount() == 2
+        row_a = mt.find_model_row("a.tzf", source="local")
+        row_b = mt.find_model_row("b.tzf.gz", source="local")
+        assert row_a >= 0 and row_b >= 0
         # No auto-selection when more than one model exists.
         assert settings.get("model_path") == ""
-        mt.table.selectRow(1)
+        mt.table.selectRow(row_b)
         qapp.processEvents()
-        # Rows are sorted by name: a.tzf (0), b.tzf.gz (1).
         assert settings.get("model_path") == str(b.resolve())
         assert controller.selected_model()["path"] == str(b.resolve())
-        assert not icon_has_visible_pixels(mt.table.item(0, 0).icon())
-        assert icon_has_visible_pixels(mt.table.item(1, 0).icon())
-        assert mt.table.item(1, 0).font().bold() is True
-        assert mt.table.item(0, 0).font().bold() is False
+        assert not icon_has_visible_pixels(mt.table.item(row_a, 0).icon())
+        assert icon_has_visible_pixels(mt.table.item(row_b, 0).icon())
+        assert mt.table.item(row_b, 0).font().bold() is True
+        assert mt.table.item(row_a, 0).font().bold() is False
 
         # External selection (controller API) updates the table selection and
         # moves the check indicator to the active model.
         controller.select_model(str(a.resolve()))
-        assert mt.table.currentRow() == 0
+        assert mt.table.currentRow() == row_a
         assert settings.get("model_path") == str(a.resolve())
-        assert icon_has_visible_pixels(mt.table.item(0, 0).icon())
-        assert not icon_has_visible_pixels(mt.table.item(1, 0).icon())
+        assert icon_has_visible_pixels(mt.table.item(row_a, 0).icon())
+        assert not icon_has_visible_pixels(mt.table.item(row_b, 0).icon())
+
+        # Selecting a downloadable catalog row does not change the active model.
+        remote_row = mt.find_model_row("en-ru-uk.tzf.gz", source="catalog")
+        assert remote_row >= 0
+        mt.table.selectRow(remote_row)
+        qapp.processEvents()
+        assert settings.get("model_path") == str(a.resolve())
+        assert mt.download_btn.isEnabled() is True
+        assert mt.remove_btn.isEnabled() is False
     finally:
         window.close()
 
@@ -744,12 +762,20 @@ def test_model_table_fits_six_rows_without_its_own_scroll(qapp, tmp_path):
         window.show()
         qapp.processEvents()
         mt = window.model_tab
-        assert mt.table.rowCount() == 8
+        assert mt.find_model_row("model-7.tzf", source="local") >= 0
+        assert mt.table.rowCount() == 8 + len(downloads.fallback_catalog())
         assert mt.table.property("embedded") is True
         row_height = mt.table.verticalHeader().defaultSectionSize()
         header_height = mt.table.horizontalHeader().height()
         assert mt.table.minimumHeight() >= header_height + 6 * row_height
         assert mt.table.viewport().height() >= 6 * row_height
+        # The table fills the bordered models card edge-to-edge, like the old
+        # download dialog's table filled its remaining space.
+        table_holder = mt.table.parentWidget()
+        assert table_holder.layout().contentsMargins().left() == 0
+        assert table_holder.layout().contentsMargins().top() == 0
+        assert table_holder.layout().contentsMargins().right() == 0
+        assert table_holder.layout().contentsMargins().bottom() == 0
     finally:
         window.close()
 
@@ -1121,9 +1147,7 @@ def test_tray_copy_last_transcript_with_no_history_is_noop(qapp, tmp_path):
         window.close()
 
 
-def test_download_dialog_lists_models_and_downloads_into_xdg_dir(qapp, tmp_path):
-    from tinytype.ui.download_dialog import DownloadModelsDialog
-
+def test_model_tab_lists_catalog_and_downloads_into_xdg_dir(qapp, tmp_path):
     settings = make_settings(tmp_path)
     controller, engine, recorder, pasted, clipboard = make_controller(tmp_path, settings=settings)
     dest = tmp_path / "data" / "tinytype" / "models"
@@ -1149,97 +1173,168 @@ def test_download_dialog_lists_models_and_downloads_into_xdg_dir(qapp, tmp_path)
             progress(5, 5)
         return path
 
-    dialog = DownloadModelsDialog(
-        controller,
-        dest_dir=dest,
-        catalog_fetcher=lambda: catalog,
-        download_func=fake_download,
-    )
+    window = MainWindow(controller, tray_available=False)
     try:
-        assert wait_until(qapp, lambda: not dialog._loading_catalog and dialog.table.rowCount() == 1)
-        assert dialog._entries[0]["name"] == "xx.tzf.gz"
-        assert dialog.table.item(0, 2).text() == "Not downloaded"
-        dialog.table.selectRow(0)
+        mt = window.model_tab
+        mt._dest_dir = dest
+        mt._catalog_fetcher = lambda: catalog
+        mt._download_func = fake_download
+        mt.refresh_catalog()
+        assert wait_until(
+            qapp,
+            lambda: not mt._loading_catalog
+            and mt.find_model_row("xx.tzf.gz", source="catalog") >= 0,
+        )
+        row = mt.find_model_row("xx.tzf.gz", source="catalog")
+        assert mt.table.item(row, 0).text() == "xx.tzf.gz"
+        assert mt.table.item(row, 1).text() == "TinyASR"
+        assert mt.table.item(row, 2).text() == "5 B"
+        assert mt.table.item(row, 3).text() == "Not downloaded"
+        mt.table.selectRow(row)
         qapp.processEvents()
-        assert dialog.download_btn.isEnabled() is True
-        dialog.start_download()
-        assert wait_until(qapp, lambda: not dialog._downloading and "Downloaded" in dialog.status_label.text())
+        assert mt.download_btn.isEnabled() is True
+        assert settings.get("model_path") == ""
+        mt.start_download()
+        assert wait_until(
+            qapp,
+            lambda: not mt._downloading and "Downloaded" in mt.status_label.text(),
+        )
         assert calls == [("xx.tzf.gz", str(dest), 5, "")]
         downloaded = dest / "xx.tzf.gz"
         assert downloaded.read_bytes() == b"model"
-        assert dialog.table.item(0, 2).text() == "Installed"
-        assert dialog.progress.value() == 100
-        qapp.processEvents()
-        assert dialog.download_btn.isEnabled() is False
-        assert dialog.download_btn.text() == "Installed"
+        # The downloaded model is merged into the same list as an Installed
+        # local row and the duplicate catalog row disappears.
+        local_row = mt.find_model_row("xx.tzf.gz", source="local")
+        assert local_row >= 0
+        assert mt.find_model_row("xx.tzf.gz", source="catalog") < 0
+        assert mt.table.item(local_row, 3).text() == "Installed"
+        assert icon_has_visible_pixels(mt.table.item(local_row, 0).icon())
+        assert mt.download_btn.isEnabled() is False
+        assert mt.progress.value() == 100
+        assert mt._progress_holder.isHidden() is True
         assert str(dest.resolve()) in settings.get("scan_dirs")
         assert settings.get("model_path") == str(downloaded.resolve())
         assert any(m["name"] == "xx.tzf.gz" for m in controller.models)
     finally:
-        dialog.reject()
+        window.close()
 
 
-def test_download_dialog_catalog_error_and_download_failure(qapp, tmp_path):
-    from tinytype.ui.download_dialog import DownloadModelsDialog
-
+def test_model_tab_catalog_error_and_download_failure(qapp, tmp_path):
     settings = make_settings(tmp_path)
     controller, engine, recorder, pasted, clipboard = make_controller(tmp_path, settings=settings)
-    dest = tmp_path / "models"
-    catalog = [{"name": "yy.tzf.gz", "size_bytes": 1, "size_label": "1 B", "sha256": "", "url": ""}]
-
-    dialog = DownloadModelsDialog(
-        controller,
-        dest_dir=dest,
-        catalog_fetcher=lambda: (_ for _ in ()).throw(OSError("offline")),
-    )
+    window = MainWindow(controller, tray_available=False)
     try:
+        mt = window.model_tab
+        mt._catalog_fetcher = lambda: (_ for _ in ()).throw(OSError("offline"))
+        mt.refresh_catalog()
         assert wait_until(
             qapp,
-            lambda: not dialog._loading_catalog
-            and "Could not reach Hugging Face" in dialog.status_label.text(),
+            lambda: not mt._loading_catalog
+            and "Could not reach Hugging Face" in mt.status_label.text(),
         )
         # Falls back to the built-in catalog when the API cannot be reached.
-        assert dialog.table.rowCount() == 38
-        assert dialog._entries[0]["name"] == "am.tzf.gz"
-    finally:
-        dialog.reject()
+        assert mt.table.rowCount() == len(downloads.fallback_catalog())
+        assert mt.find_model_row("am.tzf.gz", source="catalog") >= 0
 
-    def failing_download(name, **kwargs):
-        raise RuntimeError("network down")
-
-    dialog2 = DownloadModelsDialog(
-        controller,
-        dest_dir=dest,
-        catalog_fetcher=lambda: catalog,
-        download_func=failing_download,
-    )
-    try:
-        assert wait_until(qapp, lambda: not dialog2._loading_catalog and dialog2.table.rowCount() == 1)
-        dialog2.table.selectRow(0)
-        qapp.processEvents()
-        dialog2.start_download()
+        dest = tmp_path / "models-dest"
+        catalog = [{"name": "yy.tzf.gz", "size_bytes": 1, "size_label": "1 B", "sha256": "", "url": ""}]
+        mt._dest_dir = dest
+        mt._catalog_fetcher = lambda: catalog
+        mt.refresh_catalog()
         assert wait_until(
             qapp,
-            lambda: not dialog2._downloading
-            and "Download failed: network down" in dialog2.status_label.text(),
+            lambda: not mt._loading_catalog
+            and mt.find_model_row("yy.tzf.gz", source="catalog") >= 0,
         )
-        assert dialog2.table.item(0, 2).text() == "Download failed"
-        assert dialog2._downloading is False
+        row = mt.find_model_row("yy.tzf.gz", source="catalog")
+        mt.table.selectRow(row)
+        qapp.processEvents()
+
+        def failing_download(name, **kwargs):
+            raise RuntimeError("network down")
+
+        mt._download_func = failing_download
+        mt.start_download()
+        assert wait_until(
+            qapp,
+            lambda: not mt._downloading
+            and "Download failed: network down" in mt.status_label.text(),
+        )
+        row = mt.find_model_row("yy.tzf.gz", source="catalog")
+        assert mt.table.item(row, 3).text() == "Download failed"
+        assert mt.table.item(row, 3).toolTip() == "network down"
+        assert mt._downloading is False
+        assert mt._progress_holder.isHidden() is True
     finally:
-        dialog2.reject()
+        window.close()
 
 
-def test_model_tab_has_download_button_and_empty_hint(qapp, tmp_path, monkeypatch):
+def test_model_tab_cancel_download(qapp, tmp_path):
+    settings = make_settings(tmp_path)
+    controller, engine, recorder, pasted, clipboard = make_controller(tmp_path, settings=settings)
+    dest = tmp_path / "models-dest"
+    catalog = [{"name": "zz.tzf.gz", "size_bytes": 10, "size_label": "10 B", "sha256": "", "url": ""}]
+    started = []
+
+    def slow_download(name, *, dest_dir=None, progress=None, cancel=None, expected_size=0, expected_sha256=""):
+        started.append(name)
+        if progress:
+            progress(1, 10)
+        cancel.wait(3.0)
+        raise downloads.DownloadCancelled("cancelled")
+
+    window = MainWindow(controller, tray_available=False)
+    try:
+        mt = window.model_tab
+        mt._dest_dir = dest
+        mt._catalog_fetcher = lambda: catalog
+        mt._download_func = slow_download
+        mt.refresh_catalog()
+        assert wait_until(
+            qapp,
+            lambda: not mt._loading_catalog
+            and mt.find_model_row("zz.tzf.gz", source="catalog") >= 0,
+        )
+        row = mt.find_model_row("zz.tzf.gz", source="catalog")
+        mt.table.selectRow(row)
+        qapp.processEvents()
+        mt.start_download()
+        assert wait_until(qapp, lambda: len(started) == 1 and mt._downloading)
+        assert mt.cancel_download_btn.isHidden() is False
+        mt.cancel_download()
+        assert wait_until(
+            qapp,
+            lambda: not mt._downloading
+            and "Download cancelled: zz.tzf.gz" in mt.status_label.text(),
+        )
+        row = mt.find_model_row("zz.tzf.gz", source="catalog")
+        assert mt.table.item(row, 3).text() == "Not downloaded"
+        assert mt._progress_holder.isHidden() is True
+        assert mt.cancel_download_btn.isHidden() is True
+    finally:
+        window.close()
+
+
+def test_model_tab_merged_list_has_no_dialog_or_shortcut_hint(qapp, tmp_path, monkeypatch):
+    import importlib.util
+
     monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "xdgdata"))
     settings = make_settings(tmp_path)
     controller, engine, recorder, pasted, clipboard = make_controller(tmp_path, settings=settings)
     window = MainWindow(controller, tray_available=False)
     try:
         mt = window.model_tab
-        assert mt.download_btn.text() == "Download models…"
-        # The empty-state hint names downloading and the standard models dir.
-        assert "Download models…" in mt.empty_label.text()
-        assert str(tmp_path / "xdgdata" / "tinytype" / "models") in mt.empty_label.text()
+        assert mt.download_btn.text() == "Download selected"
+        assert importlib.util.find_spec("tinytype.ui.download_dialog") is None
+        assert [mt.table.horizontalHeaderItem(i).text() for i in range(4)] == [
+            "Model",
+            "Type",
+            "Size",
+            "Status",
+        ]
+        assert mt.find_model_row("en-ru-uk.tzf.gz", source="catalog") >= 0
+        for label in window.findChildren(QLabel):
+            assert "Use the global shortcut" not in label.text()
         dt = window.diagnostics_tab
         dt.refresh()
         assert "Models dir:" in dt.view.toPlainText()
@@ -1393,12 +1488,12 @@ def test_main_window_tabs_at_top_and_status_controls_on_model_page(qapp, tmp_pat
 def test_handy_theme_uses_violet_accent_and_section_cards(qapp, tmp_path):
     from tinytype.ui import theme
 
-    # The background is the requested near-black shade and the accent is
-    # deliberately distinct from the desktop's teal accent.
-    assert theme.BG.lower() == "#141618"
+    # The background is the readable dark shade selected from the previews and
+    # the accent is deliberately distinct from the desktop's teal accent.
+    assert theme.BG.lower() == "#222226"
     assert theme.ACCENT.lower() == "#b18cff"
     assert theme.ACCENT.lower() not in {"#00d3b8"}
-    assert qapp.palette().color(QPalette.ColorRole.Window).name().lower() == "#141618"
+    assert qapp.palette().color(QPalette.ColorRole.Window).name().lower() == "#222226"
     assert (
         qapp.palette().color(QPalette.ColorRole.Highlight).name().lower()
         == theme.ACCENT_STRONG

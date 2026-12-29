@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import logging
 import os
 import platform
+import queue
 import shlex
 import shutil
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -36,7 +39,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from .. import audio, models, paste
+from .. import audio, downloads, models, paste
 from ..config import (
     AUTO_SUBMIT_KEYS,
     CLIPBOARD_HANDLING,
@@ -52,6 +55,8 @@ from ..x11 import ShortcutError, parse_shortcut
 from . import icons
 from .sidebar import SidebarNav
 from .theme import ACCENT, MUTED, apply_theme
+
+log = logging.getLogger(__name__)
 
 _METHOD_LABELS = {
     "shift_insert": "Shift+Insert",
@@ -242,8 +247,25 @@ class ModelTab(QWidget):
         self.window = window
         self._loading = False
         self._models: list[dict] = []
+        self._rows: list[dict] = []
+        self._catalog: list[dict] = []
+        self._loading_catalog = False
+        self._downloading = False
+        self._active_name = ""
+        self._failed_name = ""
+        self._download_error = ""
+        self._download_percent: int | None = None
+        self._cancel_event = threading.Event()
+        self._queue: queue.Queue = queue.Queue()
+        self._dest_dir = downloads.models_dir()
+        self._catalog_fetcher = downloads.fetch_catalog
+        self._download_func = downloads.download_model
         self._check_icon = icons.check_icon(ACCENT)
         self._blank_icon = icons.blank_icon()
+
+        self._timer = QTimer(self)
+        self._timer.setInterval(100)
+        self._timer.timeout.connect(self._poll)
 
         layout = _page_layout(self)
         intro = _muted_label(
@@ -251,6 +273,10 @@ class ModelTab(QWidget):
             "in memory between dictations."
         )
         layout.addWidget(intro)
+
+        self.status_label = _muted_label("")
+        self.status_label.setVisible(False)
+        layout.addWidget(self.status_label)
 
         models_section, models_body = _settings_section("MODELS")
 
@@ -260,12 +286,17 @@ class ModelTab(QWidget):
         buttons.setContentsMargins(12, 10, 12, 10)
         buttons.setSpacing(8)
         self.refresh_btn = QPushButton("Refresh")
-        self.refresh_btn.clicked.connect(self.controller.refresh_models)
-        self.download_btn = QPushButton("Download models…")
+        self.refresh_btn.setToolTip("Rescan local models and refresh the Hugging Face list")
+        self.refresh_btn.clicked.connect(self._refresh_all)
+        self.download_btn = QPushButton("Download selected")
         self.download_btn.setToolTip(
-            "Download TinyASR models from Hugging Face into the standard data directory"
+            "Download the selected TinyASR model from Hugging Face into the standard data directory"
         )
-        self.download_btn.clicked.connect(self._open_downloads)
+        self.download_btn.clicked.connect(self.start_download)
+        self.download_btn.setEnabled(False)
+        self.cancel_download_btn = QPushButton("Cancel download")
+        self.cancel_download_btn.clicked.connect(self.cancel_download)
+        self.cancel_download_btn.hide()
         self.import_file_btn = QPushButton("Import file…")
         self.import_file_btn.setToolTip("Import a TinyASR .tzf / .tzf.gz model file")
         self.import_file_btn.clicked.connect(self._import_file)
@@ -278,6 +309,7 @@ class ModelTab(QWidget):
         self.remove_btn.setEnabled(False)
         buttons.addWidget(self.refresh_btn)
         buttons.addWidget(self.download_btn)
+        buttons.addWidget(self.cancel_download_btn)
         buttons.addWidget(self.import_file_btn)
         buttons.addWidget(self.import_folder_btn)
         buttons.addStretch(1)
@@ -285,13 +317,23 @@ class ModelTab(QWidget):
         models_body.addWidget(toolbar)
         _add_divider(models_body)
 
+        self._progress_holder = QWidget()
+        progress_layout = QVBoxLayout(self._progress_holder)
+        progress_layout.setContentsMargins(12, 8, 12, 0)
+        self.progress = QProgressBar()
+        self.progress.setRange(0, 100)
+        self.progress.setValue(0)
+        progress_layout.addWidget(self.progress)
+        self._progress_holder.hide()
+        models_body.addWidget(self._progress_holder)
+
         table_holder = QWidget()
         table_layout = QVBoxLayout(table_holder)
-        table_layout.setContentsMargins(12, 10, 12, 12)
-        table_layout.setSpacing(8)
+        table_layout.setContentsMargins(0, 0, 0, 0)
+        table_layout.setSpacing(0)
 
-        self.table = QTableWidget(0, 3)
-        self.table.setHorizontalHeaderLabels(["Model", "Type", "Size"])
+        self.table = QTableWidget(0, 4)
+        self.table.setHorizontalHeaderLabels(["Model", "Type", "Size", "Status"])
         self.table.verticalHeader().setVisible(False)
         self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
@@ -299,19 +341,15 @@ class ModelTab(QWidget):
         self.table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
         self.table.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
         self.table.horizontalHeader().setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
+        self.table.horizontalHeader().setSectionResizeMode(3, QHeaderView.ResizeMode.ResizeToContents)
         self.table.setProperty("embedded", True)
-        # Room for six rows plus the header, so the model list does not need
-        # its own scrollbar for the usual handful of models.
+        # Room for six rows plus the header, so the usual handful of models
+        # does not need the table's own scrollbar.
         self.table.setMinimumHeight(270)
         _tune_table(self.table)
         self.table.itemSelectionChanged.connect(self._on_row_selected)
+        self.table.cellDoubleClicked.connect(self._on_row_activated)
         table_layout.addWidget(self.table, 1)
-
-        self.empty_label = QLabel()
-        self.empty_label.setWordWrap(True)
-        self.empty_label.setProperty("muted", True)
-        self.empty_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-        table_layout.addWidget(self.empty_label)
 
         models_body.addWidget(table_holder, 1)
         layout.addWidget(models_section, 1)
@@ -335,6 +373,9 @@ class ModelTab(QWidget):
         self.greedy_check.toggled.connect(self._on_greedy_changed)
 
         self._load_option_widgets()
+        # Show the built-in TinyASR catalog immediately; the running app
+        # refreshes it from Hugging Face once the window is up.
+        self._catalog = downloads.fallback_catalog()
         self.refresh(list(controller.models))
 
     # ------------------------------------------------------------------ data
@@ -346,91 +387,189 @@ class ModelTab(QWidget):
         finally:
             self._loading = False
 
-    def refresh(self, model_list: list[dict] | None = None) -> None:
-        if model_list is None:
-            model_list = list(self.controller.models)
+    def _selected_row_info(self) -> dict | None:
+        row = self.table.currentRow()
+        if 0 <= row < len(self._rows):
+            return self._rows[row]
+        return None
+
+    def _row_for_catalog_name(self, name: str) -> int:
+        for row, info in enumerate(self._rows):
+            if info["source"] == "catalog" and info.get("name") == name:
+                return row
+        return -1
+
+    def _row_for_local_path(self, path: str) -> int:
+        for row, info in enumerate(self._rows):
+            if info["source"] == "local" and info["model"].get("path") == path:
+                return row
+        return -1
+
+    def find_model_row(self, name: str, *, source: str | None = None) -> int:
+        """Return the table row for a model name (local rows searched first)."""
+        for want in ("local", "catalog"):
+            if source is not None and source != want:
+                continue
+            for row, info in enumerate(self._rows):
+                if info["source"] == want and info.get("name") == name:
+                    return row
+        return -1
+
+    def _row_status(self, info: dict) -> str:
+        if info["source"] == "local":
+            return "Installed"
+        name = str(info.get("name") or "")
+        if self._downloading and name == self._active_name:
+            if self._download_percent is not None:
+                return f"Downloading… {self._download_percent}%"
+            return "Downloading…"
+        if name == self._failed_name:
+            return "Download failed"
+        return "Not downloaded"
+
+    def _rebuild_rows(self) -> None:
         self._loading = True
         try:
-            self._models = list(model_list)
-            self.table.setRowCount(0)
+            previous = self._selected_row_info()
+            previous_key: tuple[str, str] | None = None
+            if previous is not None:
+                if previous["source"] == "local":
+                    previous_key = ("local", str(previous["model"].get("path") or ""))
+                else:
+                    previous_key = ("catalog", str(previous.get("name") or ""))
+            self._rows = []
             for model in self._models:
+                self._rows.append(
+                    {
+                        "source": "local",
+                        "name": model.get("name", ""),
+                        "model": model,
+                        "type_label": model.get("type_label", ""),
+                        "size_label": model.get("size_label", ""),
+                    }
+                )
+            installed_names = {str(m.get("name") or "") for m in self._models}
+            for entry in self._catalog:
+                name = str(entry.get("name") or "")
+                if not name or name in installed_names:
+                    continue
+                self._rows.append(
+                    {
+                        "source": "catalog",
+                        "name": name,
+                        "entry": entry,
+                        "type_label": "TinyASR",
+                        "size_label": str(entry.get("size_label") or "—"),
+                    }
+                )
+
+            self.table.setRowCount(0)
+            for info in self._rows:
                 row = self.table.rowCount()
                 self.table.insertRow(row)
-                name_item = QTableWidgetItem(model.get("display_name") or model.get("name", ""))
-                name_item.setToolTip(model.get("path", ""))
+                if info["source"] == "local":
+                    model = info["model"]
+                    name_item = QTableWidgetItem(
+                        model.get("display_name") or model.get("name", "")
+                    )
+                    base_tooltip = str(model.get("path", ""))
+                else:
+                    entry = info["entry"]
+                    name_item = QTableWidgetItem(info["name"])
+                    base_tooltip = str(entry.get("url") or "")
                 name_item.setIcon(self._blank_icon)
-                type_item = QTableWidgetItem(model.get("type_label", ""))
-                size_item = QTableWidgetItem(model.get("size_label", ""))
+                name_item.setData(Qt.ItemDataRole.UserRole, info["source"])
+                status_text = self._row_status(info)
+                tooltip = base_tooltip
+                if tooltip:
+                    tooltip += "\n"
+                name_item.setToolTip(tooltip + status_text)
+                type_item = QTableWidgetItem(info["type_label"])
+                size_item = QTableWidgetItem(info["size_label"])
+                status_item = QTableWidgetItem(status_text)
+                if info["source"] == "catalog" and info["name"] == self._failed_name and self._download_error:
+                    status_item.setToolTip(self._download_error)
                 self.table.setItem(row, 0, name_item)
                 self.table.setItem(row, 1, type_item)
                 self.table.setItem(row, 2, size_item)
-            has_models = bool(self._models)
-            self.table.setVisible(has_models)
-            self.empty_label.setVisible(not has_models)
-            if not has_models:
-                dirs = self.controller.settings.get("scan_dirs") or []
-                dirs_text = "\n".join(f"  • {d}" for d in dirs) or "  (none)"
-                self.empty_label.setText(
-                    "No models found. Use “Download models…” to fetch TinyASR models "
-                    f"from Hugging Face into {models_dir()},\n"
-                    "or put TinyASR .tzf / .tzf.gz files or Sherpa ONNX model folders "
-                    "in one of these scan folders:\n"
-                    f"{dirs_text}\n"
-                    "or use “Import file…” / “Import folder…” above."
-                )
+                self.table.setItem(row, 3, status_item)
 
-            current = self.controller.settings.get("model_path")
-            selected_row = -1
-            for row, model in enumerate(self._models):
-                if model["path"] == current:
-                    selected_row = row
-                    break
-            if selected_row >= 0:
-                self.table.selectRow(selected_row)
-            else:
-                self.table.clearSelection()
-            single = len(self._models) == 1 and selected_row < 0
+            target_row = -1
+            if previous_key is not None:
+                kind, value = previous_key
+                if kind == "local":
+                    target_row = self._row_for_local_path(value)
+                else:
+                    target_row = self._row_for_catalog_name(value)
+            if target_row < 0:
+                selected = self.controller.selected_model()
+                if selected is not None:
+                    target_row = self._row_for_local_path(str(selected.get("path") or ""))
+            self.table.clearSelection()
+            self.table.setCurrentItem(None)
+            if target_row >= 0:
+                self.table.selectRow(target_row)
         finally:
             self._loading = False
+        self._update_details(self.controller.selected_model())
+        self._update_buttons()
+
+    def refresh(self, model_list: list[dict] | None = None) -> None:
+        if model_list is None:
+            model_list = list(self.controller.models)
+        self._models = list(model_list)
+        single = len(self._models) == 1 and self.controller.selected_model() is None
+        self._rebuild_rows()
         if single:
             self.controller.select_model(self._models[0]["path"])
-        self._update_details(self.controller.selected_model())
+            self._update_details(self.controller.selected_model())
+            self._update_buttons()
 
     def on_selection_changed(self, model: dict | None) -> None:
         if self._loading:
             return
         self._loading = True
         try:
-            path = model["path"] if model else None
             row_to_select = -1
-            for row, m in enumerate(self._models):
-                if m["path"] == path:
-                    row_to_select = row
-                    break
+            if model is not None:
+                row_to_select = self._row_for_local_path(str(model.get("path") or ""))
             if row_to_select >= 0:
                 if self.table.currentRow() != row_to_select:
                     self.table.selectRow(row_to_select)
             else:
                 self.table.clearSelection()
+                self.table.setCurrentItem(None)
         finally:
             self._loading = False
         self._update_details(model)
+        self._update_buttons()
 
     def _update_selection_indicator(self, selected_path: str | None) -> None:
-        for row, model in enumerate(self._models):
+        for row, info in enumerate(self._rows):
             item = self.table.item(row, 0)
             if item is None:
                 continue
-            selected = bool(selected_path) and model.get("path") == selected_path
+            selected = (
+                info["source"] == "local"
+                and bool(selected_path)
+                and info["model"].get("path") == selected_path
+            )
             item.setIcon(self._check_icon if selected else self._blank_icon)
             font = item.font()
             font.setBold(selected)
             item.setFont(font)
 
+    def _update_buttons(self) -> None:
+        info = self._selected_row_info()
+        self.remove_btn.setEnabled(bool(info and info["source"] == "local"))
+        remote = bool(info and info["source"] == "catalog")
+        self.download_btn.setEnabled(remote and not self._downloading)
+        self.cancel_download_btn.setVisible(self._downloading)
+        self.cancel_download_btn.setEnabled(self._downloading)
+
     def _update_details(self, model: dict | None) -> None:
         self._loading = True
         try:
-            self.remove_btn.setEnabled(model is not None)
             self._update_selection_indicator(model.get("path") if model else None)
             if model is None:
                 self.language_combo.clear()
@@ -474,16 +613,204 @@ class ModelTab(QWidget):
     def _on_row_selected(self) -> None:
         if self._loading:
             return
-        row = self.table.currentRow()
-        if 0 <= row < len(self._models):
-            self.controller.select_model(self._models[row]["path"])
+        info = self._selected_row_info()
+        if info is not None and info["source"] == "local":
+            self.controller.select_model(info["model"]["path"])
+        self._update_buttons()
 
-    def _open_downloads(self) -> None:
-        from .download_dialog import DownloadModelsDialog
+    def _on_row_activated(self, row: int, _column: int) -> None:
+        if 0 <= row < len(self._rows) and self._rows[row]["source"] == "catalog":
+            self.table.selectRow(row)
+            self.start_download()
 
-        dialog = DownloadModelsDialog(self.controller, self)
-        dialog.exec()
+    def _refresh_all(self) -> None:
+        self.controller.refresh_models()
+        self.refresh_catalog()
 
+    def _set_status(self, text: str) -> None:
+        self.status_label.setText(text)
+        self.status_label.setVisible(bool(text))
+
+    # --------------------------------------------------------------- catalog
+    def refresh_catalog(self) -> None:
+        if self._loading_catalog:
+            return
+        self._loading_catalog = True
+        self.refresh_btn.setEnabled(False)
+        self._set_status("Checking Hugging Face for the latest model list…")
+        q = self._queue
+
+        def worker() -> None:
+            try:
+                entries = self._catalog_fetcher()
+            except Exception as exc:  # noqa: BLE001 - network/API failure
+                q.put(("catalog_error", str(exc)))
+            else:
+                q.put(("catalog", entries))
+
+        threading.Thread(target=worker, name="tinytype-catalog", daemon=True).start()
+        self._timer.start()
+
+    # -------------------------------------------------------------- download
+    def start_download(self) -> None:
+        if self._downloading:
+            return
+        info = self._selected_row_info()
+        if info is None or info["source"] != "catalog":
+            self._set_status("Select a model to download.")
+            return
+        name = str(info.get("name") or "")
+        if not name:
+            return
+        if name in {str(m.get("name") or "") for m in self._models}:
+            self._set_status(f"{name} is already downloaded.")
+            self._update_buttons()
+            return
+        entry = info["entry"]
+        self._downloading = True
+        self._active_name = name
+        self._failed_name = ""
+        self._download_error = ""
+        self._download_percent = 0
+        self._cancel_event = threading.Event()
+        self.progress.setRange(0, 100)
+        self.progress.setValue(0)
+        self._progress_holder.show()
+        self._set_row_status(name, "Downloading… 0%")
+        self._set_status(f"Downloading {name}…")
+        self._update_buttons()
+        self._timer.start()
+
+        cancel = self._cancel_event
+        q = self._queue
+        expected_size = int(entry.get("size_bytes") or 0)
+        expected_sha256 = str(entry.get("sha256") or "")
+
+        def progress(downloaded: int, total: int) -> None:
+            q.put(("progress", name, downloaded, total))
+
+        def worker() -> None:
+            try:
+                path = self._download_func(
+                    name,
+                    dest_dir=self._dest_dir,
+                    progress=progress,
+                    cancel=cancel,
+                    expected_size=expected_size,
+                    expected_sha256=expected_sha256,
+                )
+            except downloads.DownloadCancelled:
+                q.put(("download_cancelled", name))
+            except Exception as exc:  # noqa: BLE001 - report to the user
+                q.put(("download_error", name, str(exc)))
+            else:
+                q.put(("download_done", name, str(path)))
+
+        threading.Thread(target=worker, name="tinytype-download", daemon=True).start()
+
+    def cancel_download(self) -> None:
+        if not self._downloading:
+            return
+        self._cancel_event.set()
+        self.cancel_download_btn.setEnabled(False)
+        self._set_status(f"Cancelling download of {self._active_name}…")
+
+    def _set_row_status(self, name: str, status: str) -> None:
+        row = self._row_for_catalog_name(name)
+        if row < 0:
+            return
+        item = self.table.item(row, 3)
+        if item is not None:
+            item.setText(status)
+
+    def _poll(self) -> None:
+        while True:
+            try:
+                event = self._queue.get_nowait()
+            except queue.Empty:
+                break
+            kind = event[0]
+            if kind == "catalog":
+                self._loading_catalog = False
+                self.refresh_btn.setEnabled(True)
+                entries = list(event[1])
+                if entries:
+                    self._catalog = entries
+                self._rebuild_rows()
+                self._set_status(f"Loaded {len(self._catalog)} models from Hugging Face.")
+            elif kind == "catalog_error":
+                self._loading_catalog = False
+                self.refresh_btn.setEnabled(True)
+                log.warning("Could not fetch Hugging Face model list: %s", event[1])
+                self._set_status(
+                    "Could not reach Hugging Face — showing the built-in model list."
+                )
+            elif kind == "progress":
+                _, name, downloaded, total = event
+                if self._downloading and name == self._active_name:
+                    downloaded = int(downloaded or 0)
+                    total = int(total or 0)
+                    if total > 0:
+                        percent = min(100, int(downloaded * 100 / total))
+                        self._download_percent = percent
+                        self.progress.setRange(0, 100)
+                        self.progress.setValue(percent)
+                        self._set_row_status(name, f"Downloading… {percent}%")
+                        self._set_status(
+                            f"Downloading {name} — {models.format_size(downloaded)} / {models.format_size(total)}"
+                        )
+                    else:
+                        self._download_percent = None
+                        self.progress.setRange(0, 0)
+                        self._set_row_status(name, "Downloading…")
+                        self._set_status(
+                            f"Downloading {name} — {models.format_size(downloaded)}"
+                        )
+            elif kind == "download_done":
+                _, name, path = event
+                self._downloading = False
+                self._active_name = ""
+                self._download_percent = None
+                self.progress.setRange(0, 100)
+                self.progress.setValue(100)
+                self._progress_holder.hide()
+                self._set_row_status(name, "Installed")
+                self._set_status(f"Downloaded {name} to {path}.")
+                try:
+                    self.controller.add_scan_dir(str(self._dest_dir))
+                    self.controller.select_model(path)
+                except Exception as exc:  # noqa: BLE001
+                    log.warning("Downloaded model could not be selected: %s", exc)
+                self._update_buttons()
+            elif kind == "download_cancelled":
+                _, name = event
+                self._downloading = False
+                self._active_name = ""
+                self._download_percent = None
+                self._progress_holder.hide()
+                self._failed_name = ""
+                self._set_row_status(name, "Not downloaded")
+                self._set_status(f"Download cancelled: {name}")
+                self._update_buttons()
+            elif kind == "download_error":
+                _, name, message = event
+                self._downloading = False
+                self._active_name = ""
+                self._download_percent = None
+                self._progress_holder.hide()
+                self._failed_name = name
+                self._download_error = message
+                self._set_row_status(name, "Download failed")
+                row = self._row_for_catalog_name(name)
+                if row >= 0 and self.table.item(row, 3) is not None:
+                    self.table.item(row, 3).setToolTip(message)
+                self._set_status(f"Download failed: {message}")
+                log.warning("Download failed for %s: %s", name, message)
+                self._update_buttons()
+        if not self._loading_catalog and not self._downloading:
+            self._timer.stop()
+
+    # --------------------------------------------------------------- actions
     def _import_file(self) -> None:
         path, _ = QFileDialog.getOpenFileName(
             self,
@@ -506,9 +833,9 @@ class ModelTab(QWidget):
             QMessageBox.warning(self, "Import failed", str(exc))
 
     def _remove_selected(self) -> None:
-        row = self.table.currentRow()
-        if 0 <= row < len(self._models):
-            self.controller.hide_model(self._models[row]["path"])
+        info = self._selected_row_info()
+        if info is not None and info["source"] == "local":
+            self.controller.hide_model(info["model"]["path"])
 
     def _on_language_changed(self) -> None:
         if self._loading:
@@ -1476,12 +1803,6 @@ class MainWindow(QMainWindow):
         rec_layout.addWidget(self.duration_label)
         layout.addWidget(self.recording_row)
         self.recording_row.setVisible(False)
-
-        hint = _muted_label(
-            "Use the global shortcut (default Ctrl+Alt+Space; see the Shortcut tab) or the "
-            "buttons above. The transcript is pasted into the focused app when recording stops."
-        )
-        layout.addWidget(hint)
 
         # Last transcript (no nested border: the card itself is the container)
         transcript_title = _section_title("LAST TRANSCRIPT")

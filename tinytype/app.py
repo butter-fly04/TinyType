@@ -682,6 +682,9 @@ def run_gui(args) -> int:
     )
     window = MainWindow(controller, tray_available=tray_ok)
     window.setWindowIcon(app_icon)
+    # Merge downloaded-catalog information in from Hugging Face once the
+    # window is up; the list already shows the built-in catalog immediately.
+    window.model_tab.refresh_catalog()
 
     # --- single instance --------------------------------------------------
     server = CommandServer(controller.command_queue.put)

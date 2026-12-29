@@ -48,10 +48,11 @@ Note that `~/.local/bin/kwtype` is not the GUI app: it is the headless KDE
 Wayland key-injection helper used by Direct typing.
 
 By default models are scanned in `~/.local/share/tinytype/models`
-(`$XDG_DATA_HOME/tinytype/models`), where the **Download models…** button saves
-them. Existing `scan_dirs` entries such as `~/devel/asr-models` keep working;
-change `scan_dirs` in settings or use **Import file… / Import folder…** on the
-Model tab. Importing does not copy or move model files.
+(`$XDG_DATA_HOME/tinytype/models`), where the **Download selected** button on
+the Model page saves downloaded models. Existing `scan_dirs` entries such as
+`~/devel/asr-models` keep working; change `scan_dirs` in settings or use
+**Import file… / Import folder…** on the Model tab. Importing does not copy or
+move model files.
 
 Standard directories used:
 
@@ -66,16 +67,18 @@ Standard directories used:
   Input, Shortcut, History and Diagnostics pages; each page scrolls in a centred
   content column. The original tab set and all original controls are retained.
 - **Model page** — holds the title, current status, Start/Stop and Cancel
-  buttons, input level, shortcut hint and Last transcript box, followed by
-  model selection. Pick a
-  model, download one, import one, refresh, remove from the list (without
-  deleting files). **Download models…** lists TinyASR models from
-  [TelegramMessenger/TinyASR](https://huggingface.co/TelegramMessenger/TinyASR/tree/main/models),
-  downloads the selected file with progress/cancel into the standard models
-  directory, verifies its SHA-256 when Hugging Face provides it, adds the model
-  to the list and selects it. Options: language (where the model supports it),
-  CPU threads, greedy decoding. The selected model stays loaded between
-  dictations.
+  buttons, input level and Last transcript box, followed by model selection.
+  The models table merges installed local models with the downloadable TinyASR
+  catalog from
+  [TelegramMessenger/TinyASR](https://huggingface.co/TelegramMessenger/TinyASR/tree/main/models)
+  in one list with a Status column (`Installed`, `Not downloaded`,
+  `Downloading…`, `Download failed`). Select a downloadable row and use
+  **Download selected** (or double-click) to fetch it into the standard models
+  directory with inline progress/cancel, SHA-256 verification when Hugging Face
+  provides it, and automatic selection when done. Imported and installed models
+  can be selected, refreshed, or removed from the list without deleting files.
+  Options: language (where the model supports it), CPU threads, greedy decoding.
+  The selected model stays loaded between dictations.
 - **Paste & Input tab** — choose how transcripts are delivered:
   - `shift_insert` (default), `ctrl_v`, `ctrl_shift_v`: clipboard paste with
     save/restore. `shift_insert` also saves/writes/restores the PRIMARY
@@ -240,16 +243,17 @@ Shortcut and app defaults follow Handy where practical:
 
 The `experiment/handy-ui-style` branch restyles the Qt Widgets UI while
 keeping TinyType's structure and behaviour: a narrow left sidebar with the
-TinyType mark, a dark palette (`#141618` background, muted grey text),
+TinyType mark, a dark palette (`#222226` background, muted grey text),
 uppercase section headings above one bordered card per section, hairline
 dividers between rows, compact control radii and Fusion-drawn inputs/tables.
 Settings are not boxed individually; each section is a single bordered card.
 
-The Model page's models table sits inside that card with no inner border of
-its own, is tall enough to show at least six models without scrolling
-internally, and marks the active row with a violet check indicator plus bold
-text. There is no “Selected model: …” line below the list; the row itself is
-the selection.
+The Model page's models table fills its card edge-to-edge with no inner border
+of its own, shows at least six rows before scrolling internally, and marks the
+active installed model with a violet check indicator plus bold text. There is
+no “Selected model: …” line below the list; the row itself is the selection.
+Installed and downloadable models share the same table, with inline download
+progress and cancel instead of a separate download dialog.
 
 The accent is deliberately **violet/lavender** (`#b18cff` with `#7c5cc4` for
 filled primary actions) rather than the current desktop accent (KDE teal
@@ -257,18 +261,17 @@ filled primary actions) rather than the current desktop accent (KDE teal
 Recording, Download Selected), checkboxes, focus borders, progress bars,
 selection indicators and control hover/focus states.
 
-Model downloads remain in the **Download models…** dialog, and no new
-features (for example model accuracy ratings) were added. The app's visible
-text no longer refers to Handy. See `PLAN.md` for the port map and current
-limitations.
+Model downloads are merged into the Model page list, and no new features (for
+example model accuracy ratings) were added. The app's visible text no longer
+refers to Handy. See `PLAN.md` for the port map and current limitations.
 
 ## Not included (v1)
 
 Deliberately left out to keep the app small: live streaming preview/overlay,
 sound feedback, LLM post-processing, an update checker, microphone/output
 device selection and deleting downloaded models from the UI. Push-to-talk
-shortcuts, autostart and the model download dialog are implemented. See
-`PLAN.md` for the port map against Handy and current limitations.
+shortcuts, autostart and model downloads are implemented. See `PLAN.md` for
+the port map against Handy and current limitations.
 
 ## Development and tests
 

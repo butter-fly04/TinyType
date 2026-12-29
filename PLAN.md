@@ -41,7 +41,7 @@ Press a shortcut, speak, and the transcript is typed/pasted into the focused app
 | `src-tauri/src/cli.rs` / `lib.rs` single-instance forwarding | `tinytype/cli.py` + `tinytype/single_instance.py` |
 | `src-tauri/src/settings.rs` paste/clipboard/shortcut/app defaults | `tinytype/config.py` |
 | `src-tauri/src/tray.rs` + `lib.rs` tray menu items and layouts | `tinytype/ui/tray_menu.py`, `tinytype/ui/main_window.py` |
-| `src-tauri/src/managers/model.rs` + `managers/model/download.rs` (Hugging Face catalog, progress, SHA verification, app-data models dir) | `tinytype/downloads.py`, `tinytype/ui/download_dialog.py` |
+| `src-tauri/src/managers/model.rs` + `managers/model/download.rs` (Hugging Face catalog, progress, SHA verification, app-data models dir) | `tinytype/downloads.py`, models list in `tinytype/ui/main_window.py` |
 
 Defaults copied from Handy: Linux paste method `shift_insert`, paste delay before 60 ms,
 delay after 500 ms (Linux), clipboard handling `dont_modify`, no trailing space, no auto-submit.
@@ -76,8 +76,8 @@ macOS/Windows only. See "Tooling notes" below.
       Settings…, Quit, Cancel while busy) in `tinytype/ui/tray_menu.py`; TinyASR model browser
       and downloader backed by Hugging Face (`TelegramMessenger/TinyASR/models`) with live
       catalog + built-in fallback, progress/cancel and SHA-256 verification
-      (`tinytype/downloads.py`, `tinytype/ui/download_dialog.py`); default model scan dir is
-      now the XDG data directory (`$XDG_DATA_HOME/tinytype/models`), while existing custom
+      (`tinytype/downloads.py`, inline model list in `tinytype/ui/main_window.py`);
+      default model scan dir is now the XDG data directory (`$XDG_DATA_HOME/tinytype/models`), while existing custom
       scan dirs keep working and downloaded models register that directory automatically.
 - [x] **M10 Tray single-select model menu & tab layout cleanup** — model and language
       submenus use exclusive `QActionGroup`s, update check marks and submenu labels in place
@@ -110,19 +110,22 @@ macOS/Windows only. See "Tooling notes" below.
       `QMimeData`. Restoring the saved clipboard and explicit `copy_to_clipboard` remain
       normal non-sensitive writes. Tests cover the flag, fallback, and Qt MIME hint.
 - [x] **M16 UI restyle (experiment branch `experiment/handy-ui-style`, `main`
-      untouched at M15)** — added `tinytype/ui/theme.py` (`#141618` dark palette, Fusion
+      untouched at M15)** — added `tinytype/ui/theme.py` (`#222226` dark palette selected
+      after previewing `#141618`, `#222226`, `#313338` and the original `#2c2b29`, Fusion
       style, QSS) and `tinytype/ui/sidebar.py` (178 px left rail with painted icons and a
-      centred scrollable page column exposing a `QTabWidget`-like API). Main window and
-      download dialog use uppercase section headings outside one bordered rounded card per
-      section, hairline dividers between title-left/control-right rows, no per-setting
-      borders and no nested boxes for status/Last transcript. The models table is embedded
-      in its card without an inner border, is at least tall enough for six rows without its
-      own scrollbar, marks the active row with a violet check icon and bold text, and no
-      longer prints a “Selected model: …” path line. Violet accent (`#b18cff` / `#7c5cc4`)
-      replaces the desktop's teal accent for active navigation, primary buttons, checkboxes,
-      focus, progress and selection. Visible app text no longer mentions Handy. All original
-      tabs, controls, labels and information are retained; downloads stay in the
-      `DownloadModelsDialog` and no features were added.
+      centred scrollable page column exposing a `QTabWidget`-like API). Main window uses
+      uppercase section headings outside one bordered rounded card per section, hairline
+      dividers between title-left/control-right rows, no per-setting borders and no nested
+      boxes for status/Last transcript. The models table fills its card edge-to-edge with no
+      inner border, is at least tall enough for six rows without its own scrollbar, marks the
+      active model with a violet check icon and bold text, and no longer prints a “Selected
+      model: …” path line. Installed local models and the Hugging Face TinyASR catalog share
+      one list with Status, inline download progress/cancel, and no separate download dialog.
+      Violet accent (`#b18cff` / `#7c5cc4`) replaces the desktop's teal accent for active
+      navigation, primary buttons, checkboxes, focus, progress and selection. The “Use the
+      global shortcut …” hint was removed from the top of the Model page. Visible app text
+      no longer mentions Handy. All original tabs, controls, labels and information are
+      retained; no features were added.
 
 ## Tooling notes / known gaps (updated as we go)
 
@@ -162,8 +165,9 @@ macOS/Windows only. See "Tooling notes" below.
 - Handy's clipboard-image restore is approximated with generic MIME snapshot/restore via
   `wl-paste`/`wl-copy` on Wayland and `QMimeData` on X11.
 - **Tray menu & model downloads verification**: offscreen tests cover the Handy idle/busy
-  tray layouts, model/language submenus, Unload Model, Copy Last Transcript, download dialog
-  progress/errors/catalog fallback and XDG destinations. Live Hugging Face catalog fetch
+  tray layouts, model/language submenus, Unload Model, Copy Last Transcript, merged
+  installed + catalog model list, inline download progress/errors/catalog fallback and XDG
+  destinations. Live Hugging Face catalog fetch
   returned 38 TinyASR `.tzf.gz` models with sizes/SHA-256; XDG model dir
   (`~/.local/share/tinytype/models`) is created on download. Handy's "Check for Updates..."
   is omitted because TinyType has no updater/update feed.
@@ -185,15 +189,14 @@ macOS/Windows only. See "Tooling notes" below.
   did not appear in `~/.local/share/klipper/history3.sqlite` after 1.1 s, and the saved
   original clipboard restored intact. Explicit Copy buttons and `copy_to_clipboard` paste
   handling still leave normal clipboard entries.
-- **M16 verification**: full offscreen suite passes with the Handy layout (sidebar
-  navigation, original controls retained, download dialog themed without behaviour changes);
-  theme/layout regression test checks the violet accent differs from the desktop teal and
-  Handy pink and that settings use section-level `settingsGroup` cards rather than
-  per-setting boxes or `QGroupBox`es.
+- **M16 verification**: full offscreen suite passes with the sidebar layout (original
+  controls retained, merged installed/catalog list with inline downloads); theme/layout
+  regression test checks the `#222226` background, violet accent, and section-level
+  `settingsGroup` cards rather than per-setting boxes or `QGroupBox`es.
 - Not implemented (deliberately, v1): live streaming preview/overlay, sound feedback, LLM
   post-processing, app updater, deleting downloaded models from the UI. Handy features not
-  ported: inline model browser/downloads on the main page and model accuracy/benchmark
-  ratings, onboarding flow, microphone/input and output device selectors, channel selector,
+  ported: model accuracy/benchmark ratings, onboarding flow, microphone/input and
+  output device selectors, channel selector,
   audio feedback/volume controls, live transcript overlay, LLM post-processing, update
   checker, UI model deletion/import from Handy's model directory, recording retention and
   history playback/transcribe-files UI, experimental settings, UI language selection and

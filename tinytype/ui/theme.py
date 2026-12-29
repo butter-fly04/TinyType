@@ -3,7 +3,7 @@
 A narrow left sidebar with a brand mark and icon navigation, a centred
 scrollable content column, grouped cards with thin borders, soft 8-12 px
 corner radii and a small set of muted grey tokens on a very dark background
-(``#141618``).
+(``#222226``).
 
 The accent is deliberately a violet/lavender instead of the desktop's current
 teal accent (KDE ``AccentColor=0,211,184``).
@@ -18,17 +18,18 @@ from PySide6.QtWidgets import QApplication
 
 # ---- dark palette ------------------------------------------------------
 
-BG = "#141618"
-BG_DEEP = "#0e1011"
+BG = "#222226"
+BG_DEEP = "#18181c"
 TEXT = "#fbfbfb"
-MUTED = "#a3a8ad"
-FAINT = "#7c838a"
-LINE = "#282c30"
-LINE_STRONG = "#4a5057"
-WASH = "#1d2125"
-WASH_HOVER = "#282d32"
-DISABLED_BG = "#191c1f"
-DISABLED_TEXT = "#727980"
+MUTED = "#aeb0b8"
+FAINT = "#8a8c96"
+LINE = "#36363c"
+LINE_STRONG = "#565660"
+WASH = "#2b2b31"
+WASH_HOVER = "#37373f"
+ALT_BG = "#26262b"
+DISABLED_BG = "#1d1d21"
+DISABLED_TEXT = "#7e808a"
 
 # Violet accent, distinct from the desktop's teal accent.
 ACCENT = "#b18cff"
@@ -36,14 +37,14 @@ ACCENT_STRONG = "#7c5cc4"
 ACCENT_HOVER = "#8b6bd6"
 ACCENT_PRESSED = "#6b4fb2"
 ACCENT_INK = "#211b2d"
-ACCENT_WASH = "#2e283c"
-ACCENT_HOVER_WASH = "#22212d"
+ACCENT_WASH = "#3a3049"
+ACCENT_HOVER_WASH = "#302b39"
 
 # Status colours.
 MOSS = "#86c9a4"
 WARNING = "#fbbf24"
 ERROR = "#f87171"
-ERROR_WASH = "#342122"
+ERROR_WASH = "#3f2a2d"
 
 _ASSETS = Path(__file__).resolve().parents[1] / "assets"
 _CHECK_ICON = (_ASSETS / "check.svg").as_posix()
@@ -56,7 +57,7 @@ def _palette() -> QPalette:
     palette.setColor(QPalette.ColorRole.Window, QColor(BG))
     palette.setColor(QPalette.ColorRole.WindowText, QColor(TEXT))
     palette.setColor(QPalette.ColorRole.Base, QColor(WASH))
-    palette.setColor(QPalette.ColorRole.AlternateBase, QColor("#302f2d"))
+    palette.setColor(QPalette.ColorRole.AlternateBase, QColor(ALT_BG))
     palette.setColor(QPalette.ColorRole.ToolTipBase, QColor(BG_DEEP))
     palette.setColor(QPalette.ColorRole.ToolTipText, QColor(TEXT))
     palette.setColor(QPalette.ColorRole.Text, QColor(TEXT))
@@ -242,9 +243,9 @@ QPushButton[variant="primary"]:pressed {{
     border-color: {ACCENT_PRESSED};
 }}
 QPushButton[variant="primary"]:disabled {{
-    background-color: #3e3455;
-    border-color: #3e3455;
-    color: #928aa3;
+    background-color: #473b5c;
+    border-color: #473b5c;
+    color: #9e96ad;
 }}
 QPushButton#recordButton {{
     padding: 9px 20px;
@@ -264,11 +265,11 @@ QLineEdit, QComboBox, QSpinBox, QPlainTextEdit, QTextBrowser, QTextEdit {{
     selection-color: #ffffff;
 }}
 QLineEdit:hover, QComboBox:hover, QSpinBox:hover, QPlainTextEdit:hover, QTextBrowser:hover, QTextEdit:hover {{
-    border-color: #5a6169;
+    border-color: #60606c;
 }}
 QLineEdit:focus, QComboBox:focus, QSpinBox:focus, QPlainTextEdit:focus, QTextBrowser:focus, QTextEdit:focus, QComboBox:on {{
     border-color: {ACCENT};
-    background-color: #20252a;
+    background-color: #2d2d35;
 }}
 QLineEdit:disabled, QComboBox:disabled, QSpinBox:disabled, QPlainTextEdit:disabled, QTextBrowser:disabled, QTextEdit:disabled {{
     background-color: {DISABLED_BG};
@@ -276,7 +277,7 @@ QLineEdit:disabled, QComboBox:disabled, QSpinBox:disabled, QPlainTextEdit:disabl
     color: {DISABLED_TEXT};
 }}
 QLineEdit:read-only {{
-    background-color: #171a1d;
+    background-color: #202024;
 }}
 QPlainTextEdit, QTextEdit {{
     padding: 10px;
@@ -320,7 +321,7 @@ QSpinBox {{
 QSpinBox::up-button, QSpinBox::down-button {{
     subcontrol-origin: border;
     width: 22px;
-    background-color: #24292e;
+    background-color: #31313a;
     border-left: 1px solid {LINE_STRONG};
 }}
 QSpinBox::up-button {{
@@ -375,7 +376,7 @@ QCheckBox::indicator:disabled {{
 /* ---- Tables ------------------------------------------------------------ */
 QTableWidget {{
     background-color: {BG};
-    alternate-background-color: #181b1f;
+    alternate-background-color: {ALT_BG};
     border: 1px solid {LINE};
     border-radius: 8px;
     gridline-color: {LINE};
@@ -476,13 +477,13 @@ QScrollBar:vertical {{
     margin: 2px;
 }}
 QScrollBar::handle:vertical {{
-    background: #454b52;
+    background: #3b3b44;
     border-radius: 4px;
     min-height: 32px;
     margin: 0 2px;
 }}
 QScrollBar::handle:vertical:hover {{
-    background: #5f666e;
+    background: #666672;
 }}
 QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical,
 QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical {{
@@ -495,13 +496,13 @@ QScrollBar:horizontal {{
     margin: 2px;
 }}
 QScrollBar::handle:horizontal {{
-    background: #454b52;
+    background: #3b3b44;
     border-radius: 4px;
     min-width: 32px;
     margin: 2px 0;
 }}
 QScrollBar::handle:horizontal:hover {{
-    background: #5f666e;
+    background: #666672;
 }}
 QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal,
 QScrollBar::add-page:horizontal, QScrollBar::sub-page:horizontal {{
