@@ -85,6 +85,12 @@ macOS/Windows only. See "Tooling notes" below.
       and rebuild on the next event-loop turn; main window puts the tab bar at the top and
       moves the title/status, Start/Stop, Cancel, input level, hint and Last transcript into
       the Model page.
+- [x] **M11 Voice-bubble icon & Live Caption palette** — replaced the generic blue circular
+      mic icon with an outlined voice bubble and waveform bars; the SVG and application icon
+      have a transparent background and fill only the bubble interior (`#2f3439`) with white
+      outline/bars, while the tray icon is a monochrome unfilled outline (`#eeeeee` dark /
+      `#191919` light); listening/recording turns the same silhouette red (`#c42828`) in the
+      tray and window icon; regression tests in `tests/test_icons.py`.
 
 ## Tooling notes / known gaps (updated as we go)
 
@@ -131,5 +137,8 @@ macOS/Windows only. See "Tooling notes" below.
   submenu label updates immediately from tray or main-window selection, signal-driven menu
   updates work without `aboutToShow`, and the tab widget is the only top-level window item
   with status/recording/Last transcript controls inside the Model page.
+- **M11 verification**: icon tests check the Live Caption SVG palette, transparent pixels
+  outside the bubble and only-inside fill for the app icon, unfilled monochrome tray outline
+  in dark/light themes, and red listening/recording state for tray and app icons.
 - Not implemented (deliberately, v1): live streaming preview/overlay, sound feedback, LLM
   post-processing, app updater, deleting downloaded models from the UI.

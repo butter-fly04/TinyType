@@ -1,61 +1,148 @@
-"""Rendered application and tray icons (no image assets required)."""
+"""Rendered application and tray icons (no image assets required).
+
+The mark is an outlined voice bubble with waveform bars. Its palette follows
+the Live Caption desktop app:
+
+* application icon: transparent background, ``#2f3439`` bubble fill, white
+  outline/bars (the same colours as Live Caption's application icon);
+* system tray icon: monochrome outline on a transparent background, in a
+  light/dark-theme colour taken from Live Caption's tray icon palette;
+* listening/recording: the same red ``#c42828`` used by Live Caption's tray.
+"""
 
 from __future__ import annotations
 
-from PySide6.QtCore import QPointF, QRectF, Qt
-from PySide6.QtGui import QColor, QIcon, QPainter, QPainterPath, QPen, QPixmap
+from PySide6.QtCore import QRectF, Qt
+from PySide6.QtGui import (
+    QColor,
+    QGuiApplication,
+    QIcon,
+    QPainter,
+    QPainterPath,
+    QPalette,
+    QPen,
+    QPixmap,
+)
+
+# Live Caption palette (live_caption icon and caption_tray.py).
+APP_BUBBLE_FILL = "#2f3439"
+APP_FOREGROUND = "#ffffff"
+TRAY_DARK = "#eeeeee"
+TRAY_LIGHT = "#191919"
+LISTENING_RED = "#c42828"
 
 
-def _pixmap(color: str, recording: bool = False, size: int = 64) -> QPixmap:
+def _bubble_path() -> QPainterPath:
+    """Speech bubble with a bottom-left tail, in a 64x64 coordinate grid."""
+    path = QPainterPath()
+    path.moveTo(14, 13)
+    path.lineTo(50, 13)
+    path.cubicTo(53.314, 13, 56, 15.686, 56, 19)
+    path.lineTo(56, 37)
+    path.cubicTo(56, 40.314, 53.314, 43, 50, 43)
+    path.lineTo(32, 43)
+    path.lineTo(22, 51)
+    path.lineTo(22, 43)
+    path.lineTo(14, 43)
+    path.cubicTo(10.686, 43, 8, 40.314, 8, 37)
+    path.lineTo(8, 19)
+    path.cubicTo(8, 15.686, 10.686, 13, 14, 13)
+    path.closeSubpath()
+    return path
+
+
+def _bars_path() -> QPainterPath:
+    """Three rounded waveform bars centred inside the bubble."""
+    path = QPainterPath()
+    path.moveTo(24, 25)
+    path.lineTo(24, 33)
+    path.moveTo(32, 18)
+    path.lineTo(32, 36)
+    path.moveTo(40, 23)
+    path.lineTo(40, 33)
+    return path
+
+
+def _draw_voice_bubble(
+    painter: QPainter,
+    color: str,
+    *,
+    fill: str | None = None,
+    stroke: float = 4.0,
+) -> None:
+    pen = QPen(QColor(color))
+    pen.setWidthF(stroke)
+    pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+    pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
+    painter.setPen(pen)
+    if fill:
+        painter.setBrush(QColor(fill))
+    else:
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+    painter.drawPath(_bubble_path())
+    painter.drawPath(_bars_path())
+
+
+def _app_pixmap(recording: bool = False, size: int = 64) -> QPixmap:
     pm = QPixmap(size, size)
     pm.fill(Qt.GlobalColor.transparent)
-    p = QPainter(pm)
-    p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+    painter = QPainter(pm)
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+    painter.scale(size / 64.0, size / 64.0)
 
-    bg = QColor("#dc2626") if recording else QColor(color)
-    p.setPen(Qt.PenStyle.NoPen)
-    p.setBrush(bg)
-    p.drawEllipse(QRectF(2, 2, size - 4, size - 4))
+    foreground = LISTENING_RED if recording else APP_FOREGROUND
+    _draw_voice_bubble(
+        painter,
+        foreground,
+        fill=APP_BUBBLE_FILL,
+        stroke=4.0,
+    )
+    painter.end()
+    return pm
 
-    # Microphone capsule.
-    fg = QColor("white")
-    p.setBrush(fg)
-    cap_w = size * 0.22
-    cap_h = size * 0.38
-    cap_x = (size - cap_w) / 2
-    cap_y = size * 0.20
-    p.drawRoundedRect(QRectF(cap_x, cap_y, cap_w, cap_h), cap_w / 2, cap_w / 2)
 
-    # Stand arc + stem + base.
-    pen = QPen(fg)
-    pen.setWidthF(size * 0.06)
-    pen.setCapStyle(Qt.PenCapStyle.RoundCap)
-    p.setPen(pen)
-    p.setBrush(Qt.BrushStyle.NoBrush)
-    arc = QPainterPath()
-    arc_rect = QRectF(size * 0.31, size * 0.38, size * 0.38, size * 0.30)
-    arc.arcMoveTo(arc_rect, 180)
-    arc.arcTo(arc_rect, 180, 180)
-    p.drawPath(arc)
-    p.drawLine(QPointF(size * 0.5, size * 0.68), QPointF(size * 0.5, size * 0.78))
-    p.drawLine(QPointF(size * 0.38, size * 0.79), QPointF(size * 0.62, size * 0.79))
+def _is_dark_theme() -> bool:
+    app = QGuiApplication.instance()
+    if app is None:
+        return True
+    try:
+        scheme = app.styleHints().colorScheme()
+        if scheme == Qt.ColorScheme.Dark:
+            return True
+        if scheme == Qt.ColorScheme.Light:
+            return False
+    except (AttributeError, RuntimeError):
+        pass
+    window = app.palette().color(QPalette.ColorRole.Window)
+    return window.lightness() < 128
 
-    if recording:
-        # Small white dot indicator in the corner.
-        p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(QColor("white"))
-        p.drawEllipse(QRectF(size * 0.68, size * 0.70, size * 0.15, size * 0.15))
 
-    p.end()
+def _tray_pixmap(color: str, size: int) -> QPixmap:
+    pm = QPixmap(size, size)
+    pm.fill(Qt.GlobalColor.transparent)
+    painter = QPainter(pm)
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+    painter.scale(size / 64.0, size / 64.0)
+    _draw_voice_bubble(painter, color, fill=None, stroke=4.0)
+    painter.end()
     return pm
 
 
 def app_icon(recording: bool = False) -> QIcon:
-    return QIcon(_pixmap("#2563eb", recording))
+    icon = QIcon()
+    for size in (16, 22, 24, 32, 48, 64, 128, 256):
+        icon.addPixmap(_app_pixmap(recording, size))
+    return icon
 
 
-def tray_icon(recording: bool = False) -> QIcon:
+def tray_icon(recording: bool = False, *, dark: bool | None = None) -> QIcon:
+    """Monochrome outlined tray icon; red in the listening/recording state."""
+    if recording:
+        color = LISTENING_RED
+    else:
+        is_dark = _is_dark_theme() if dark is None else bool(dark)
+        color = TRAY_DARK if is_dark else TRAY_LIGHT
     icon = QIcon()
     for size in (16, 22, 24, 32, 48, 64):
-        icon.addPixmap(_pixmap("#2563eb", recording, size))
+        icon.addPixmap(_tray_pixmap(color, size))
     return icon

@@ -758,6 +758,12 @@ def run_gui(args) -> int:
 
         controller.tray_visibility_changed.connect(on_tray_visibility)
 
+    def on_app_state(state: str, status: str) -> None:
+        icon = icons.app_icon(state == RECORDING)
+        qapp.setWindowIcon(icon)
+        window.setWindowIcon(icon)
+
+    controller.state_changed.connect(on_app_state)
     controller.show_window_requested.connect(window.show_and_raise)
     controller.quit_requested.connect(qapp.quit)
 

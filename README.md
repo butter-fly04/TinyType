@@ -105,6 +105,13 @@ Standard directories used:
   available; `--no-tray` or unavailable tray makes closing quit.
   `--start-hidden` starts in the tray. (Update checking is not included because
   TinyType has no updater/update feed.)
+- **Icon and listening state** — an outlined voice bubble with waveform bars in
+  the Live Caption palette. The application icon has transparent surroundings
+  and fills only the bubble interior with `#2f3439` behind the white outline
+  and bars. The tray icon is a monochrome, unfilled outline (`#eeeeee` on dark
+  panels, `#191919` on light ones). While listening/recording, the same
+  silhouette turns Live Caption red (`#c42828`) in both the tray and window
+  icon so the state is recognizable at a glance.
 
 Recording is captured at 16 kHz mono with `arecord` and capped at 5 minutes.
 Transcription and pasting run on a worker thread; the UI stays responsive.
