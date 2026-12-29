@@ -110,22 +110,24 @@ macOS/Windows only. See "Tooling notes" below.
       `QMimeData`. Restoring the saved clipboard and explicit `copy_to_clipboard` remain
       normal non-sensitive writes. Tests cover the flag, fallback, and Qt MIME hint.
 - [x] **M16 UI restyle (experiment branch `experiment/handy-ui-style`, `main`
-      untouched at M15)** — added `tinytype/ui/theme.py` (`#222226` dark palette selected
-      after previewing `#141618`, `#222226`, `#313338` and the original `#2c2b29`, Fusion
-      style, QSS) and `tinytype/ui/sidebar.py` (178 px left rail with painted icons and a
-      centred scrollable page column exposing a `QTabWidget`-like API). Main window uses
-      uppercase section headings outside one bordered rounded card per section, hairline
+      untouched at M15)** — added `tinytype/ui/theme.py` (warm dark `#2c2b29` palette,
+      Fusion style, QSS) and `tinytype/ui/sidebar.py` (178 px left rail with painted icons
+      and a centred scrollable page column exposing a `QTabWidget`-like API). Main window
+      uses uppercase section headings outside one bordered rounded card per section, hairline
       dividers between title-left/control-right rows, no per-setting borders and no nested
       boxes for status/Last transcript. The models table fills its card edge-to-edge with no
-      inner border, is at least tall enough for six rows without its own scrollbar, marks the
-      active model with a violet check icon and bold text, and no longer prints a “Selected
-      model: …” path line. Installed local models and the Hugging Face TinyASR catalog share
-      one list with Status, inline download progress/cancel, and no separate download dialog.
-      Violet accent (`#b18cff` / `#7c5cc4`) replaces the desktop's teal accent for active
-      navigation, primary buttons, checkboxes, focus, progress and selection. The “Use the
-      global shortcut …” hint was removed from the top of the Model page. Visible app text
-      no longer mentions Handy. All original tabs, controls, labels and information are
-      retained; no features were added.
+      inner border, shows twelve rows without its own scrollbar, separates installed and
+      downloadable models with a hairline divider plus uppercase “Not installed” header,
+      highlights hovered rows, marks the active model with a violet check icon and bold text,
+      and no longer prints a “Selected model: …” path line. Installed local models and the
+      Hugging Face TinyASR catalog share one list with Status, inline download progress/cancel,
+      and no separate download dialog. The Shortcut page instructions expand to their full
+      content height so users see all instructions without scrolling inside the box. Violet
+      accent (`#b18cff` / `#7c5cc4`) replaces the desktop's teal accent for active navigation,
+      primary buttons, checkboxes, focus, progress and selection. The “Use the global shortcut
+      …” hint was removed from the top of the Model page. Visible app text no longer mentions
+      Handy. All original tabs, controls, labels and information are retained; no features
+      were added.
 
 ## Tooling notes / known gaps (updated as we go)
 
@@ -190,8 +192,9 @@ macOS/Windows only. See "Tooling notes" below.
   original clipboard restored intact. Explicit Copy buttons and `copy_to_clipboard` paste
   handling still leave normal clipboard entries.
 - **M16 verification**: full offscreen suite passes with the sidebar layout (original
-  controls retained, merged installed/catalog list with inline downloads); theme/layout
-  regression test checks the `#222226` background, violet accent, and section-level
+  controls retained, merged installed/catalog list with inline downloads, section header
+  and row hover, 12-row table height, auto-height shortcut instructions); theme/layout
+  regression test checks the `#2c2b29` background, violet accent, and section-level
   `settingsGroup` cards rather than per-setting boxes or `QGroupBox`es.
 - Not implemented (deliberately, v1): live streaming preview/overlay, sound feedback, LLM
   post-processing, app updater, deleting downloaded models from the UI. Handy features not

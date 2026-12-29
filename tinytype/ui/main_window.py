@@ -13,8 +13,8 @@ import threading
 import time
 from pathlib import Path
 
-from PySide6.QtCore import Qt, QTimer
-from PySide6.QtGui import QFontDatabase, QGuiApplication
+from PySide6.QtCore import QEvent, Qt, QTimer
+from PySide6.QtGui import QBrush, QColor, QFont, QFontDatabase, QGuiApplication
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QApplication,
@@ -31,6 +31,7 @@ from PySide6.QtWidgets import (
     QPlainTextEdit,
     QProgressBar,
     QPushButton,
+    QSizePolicy,
     QSpinBox,
     QTableWidget,
     QTableWidgetItem,
@@ -54,7 +55,7 @@ from ..app import IDLE, RECORDING, TRANSCRIBING, Controller
 from ..x11 import ShortcutError, parse_shortcut
 from . import icons
 from .sidebar import SidebarNav
-from .theme import ACCENT, MUTED, apply_theme
+from .theme import ACCENT, MUTED, WASH_HOVER, apply_theme
 
 log = logging.getLogger(__name__)
 
@@ -248,6 +249,8 @@ class ModelTab(QWidget):
         self._loading = False
         self._models: list[dict] = []
         self._rows: list[dict] = []
+        self._table_rows: list[dict | None] = []
+        self._hover_row = -1
         self._catalog: list[dict] = []
         self._loading_catalog = False
         self._downloading = False
@@ -343,10 +346,13 @@ class ModelTab(QWidget):
         self.table.horizontalHeader().setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
         self.table.horizontalHeader().setSectionResizeMode(3, QHeaderView.ResizeMode.ResizeToContents)
         self.table.setProperty("embedded", True)
-        # Room for six rows plus the header, so the usual handful of models
-        # does not need the table's own scrollbar.
-        self.table.setMinimumHeight(270)
+        # Show twelve model rows at once, plus room for the table header and
+        # the section header separating installed from downloadable models.
+        self.table.setMinimumHeight(12 * 34 + 39 + 44)
         _tune_table(self.table)
+        self.table.setMouseTracking(True)
+        self.table.viewport().setMouseTracking(True)
+        self.table.viewport().installEventFilter(self)
         self.table.itemSelectionChanged.connect(self._on_row_selected)
         self.table.cellDoubleClicked.connect(self._on_row_activated)
         table_layout.addWidget(self.table, 1)
@@ -389,20 +395,20 @@ class ModelTab(QWidget):
 
     def _selected_row_info(self) -> dict | None:
         row = self.table.currentRow()
-        if 0 <= row < len(self._rows):
-            return self._rows[row]
+        if 0 <= row < len(self._table_rows):
+            return self._table_rows[row]
         return None
 
     def _row_for_catalog_name(self, name: str) -> int:
-        for row, info in enumerate(self._rows):
+        for info in self._rows:
             if info["source"] == "catalog" and info.get("name") == name:
-                return row
+                return int(info["table_row"])
         return -1
 
     def _row_for_local_path(self, path: str) -> int:
-        for row, info in enumerate(self._rows):
+        for info in self._rows:
             if info["source"] == "local" and info["model"].get("path") == path:
-                return row
+                return int(info["table_row"])
         return -1
 
     def find_model_row(self, name: str, *, source: str | None = None) -> int:
@@ -410,9 +416,9 @@ class ModelTab(QWidget):
         for want in ("local", "catalog"):
             if source is not None and source != want:
                 continue
-            for row, info in enumerate(self._rows):
+            for info in self._rows:
                 if info["source"] == want and info.get("name") == name:
-                    return row
+                    return int(info["table_row"])
         return -1
 
     def _row_status(self, info: dict) -> str:
@@ -427,6 +433,105 @@ class ModelTab(QWidget):
             return "Download failed"
         return "Not downloaded"
 
+    def _insert_model_row(self, info: dict) -> None:
+        row = self.table.rowCount()
+        self.table.insertRow(row)
+        info["table_row"] = row
+        self._table_rows.append(info)
+        if info["source"] == "local":
+            model = info["model"]
+            name_item = QTableWidgetItem(
+                model.get("display_name") or model.get("name", "")
+            )
+            base_tooltip = str(model.get("path", ""))
+        else:
+            entry = info["entry"]
+            name_item = QTableWidgetItem(info["name"])
+            base_tooltip = str(entry.get("url") or "")
+        name_item.setIcon(self._blank_icon)
+        name_item.setData(Qt.ItemDataRole.UserRole, info["source"])
+        status_text = self._row_status(info)
+        tooltip = base_tooltip
+        if tooltip:
+            tooltip += "\n"
+        name_item.setToolTip(tooltip + status_text)
+        type_item = QTableWidgetItem(info["type_label"])
+        size_item = QTableWidgetItem(info["size_label"])
+        status_item = QTableWidgetItem(status_text)
+        if info["source"] == "catalog" and info["name"] == self._failed_name and self._download_error:
+            status_item.setToolTip(self._download_error)
+        self.table.setItem(row, 0, name_item)
+        self.table.setItem(row, 1, type_item)
+        self.table.setItem(row, 2, size_item)
+        self.table.setItem(row, 3, status_item)
+
+    def _insert_section_header(self, title: str, *, separator: bool) -> None:
+        row = self.table.rowCount()
+        self.table.insertRow(row)
+        self._table_rows.append(None)
+        self.table.setSpan(row, 0, 1, self.table.columnCount())
+        item = QTableWidgetItem("")
+        item.setFlags(Qt.ItemFlag.NoItemFlags)
+        item.setData(Qt.ItemDataRole.UserRole, "section")
+        self.table.setItem(row, 0, item)
+        self.table.setRowHeight(row, 39 if separator else 33)
+
+        holder = QWidget()
+        holder.setObjectName("modelSectionHeader")
+        layout = QVBoxLayout(holder)
+        layout.setContentsMargins(0, 6 if separator else 0, 0, 0)
+        layout.setSpacing(0)
+        if separator:
+            divider = QFrame()
+            divider.setObjectName("rowDivider")
+            divider.setFixedHeight(1)
+            layout.addWidget(divider)
+        label_holder = QWidget()
+        label_layout = QHBoxLayout(label_holder)
+        label_layout.setContentsMargins(20, 0, 8, 0)
+        label = QLabel(title)
+        label.setObjectName("modelSectionLabel")
+        font = QFont(label.font())
+        font.setPixelSize(11)
+        font.setWeight(QFont.Weight.DemiBold)
+        font.setCapitalization(QFont.Capitalization.AllUppercase)
+        font.setLetterSpacing(QFont.SpacingType.AbsoluteSpacing, 0.4)
+        label.setFont(font)
+        label_layout.addWidget(label)
+        layout.addWidget(label_holder, 1)
+        self.table.setCellWidget(row, 0, holder)
+        # Let the table viewport keep receiving mouse moves over the header so
+        # the hovered model row is cleared when the pointer leaves the rows.
+        holder.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+
+    def _set_hover_row(self, row: int) -> None:
+        if row < 0 or row >= len(self._table_rows) or self._table_rows[row] is None:
+            row = -1
+        if row == self.table.currentRow():
+            row = -1
+        if row == self._hover_row:
+            return
+        previous = self._hover_row
+        self._hover_row = row
+        for target in {previous, row}:
+            if target < 0 or target >= len(self._table_rows):
+                continue
+            if self._table_rows[target] is None:
+                continue
+            brush = QBrush(QColor(WASH_HOVER)) if target == row else QBrush()
+            for column in range(self.table.columnCount()):
+                item = self.table.item(target, column)
+                if item is not None:
+                    item.setBackground(brush)
+
+    def eventFilter(self, obj, event) -> bool:
+        if obj is self.table.viewport():
+            if event.type() == QEvent.Type.MouseMove:
+                self._set_hover_row(self.table.rowAt(event.position().toPoint().y()))
+            elif event.type() == QEvent.Type.Leave:
+                self._set_hover_row(-1)
+        return super().eventFilter(obj, event)
+
     def _rebuild_rows(self) -> None:
         self._loading = True
         try:
@@ -437,9 +542,9 @@ class ModelTab(QWidget):
                     previous_key = ("local", str(previous["model"].get("path") or ""))
                 else:
                     previous_key = ("catalog", str(previous.get("name") or ""))
-            self._rows = []
+            local_rows: list[dict] = []
             for model in self._models:
-                self._rows.append(
+                local_rows.append(
                     {
                         "source": "local",
                         "name": model.get("name", ""),
@@ -448,12 +553,13 @@ class ModelTab(QWidget):
                         "size_label": model.get("size_label", ""),
                     }
                 )
+            catalog_rows: list[dict] = []
             installed_names = {str(m.get("name") or "") for m in self._models}
             for entry in self._catalog:
                 name = str(entry.get("name") or "")
                 if not name or name in installed_names:
                     continue
-                self._rows.append(
+                catalog_rows.append(
                     {
                         "source": "catalog",
                         "name": name,
@@ -463,36 +569,16 @@ class ModelTab(QWidget):
                     }
                 )
 
+            self._hover_row = -1
+            self._rows = local_rows + catalog_rows
+            self._table_rows = []
             self.table.setRowCount(0)
-            for info in self._rows:
-                row = self.table.rowCount()
-                self.table.insertRow(row)
-                if info["source"] == "local":
-                    model = info["model"]
-                    name_item = QTableWidgetItem(
-                        model.get("display_name") or model.get("name", "")
-                    )
-                    base_tooltip = str(model.get("path", ""))
-                else:
-                    entry = info["entry"]
-                    name_item = QTableWidgetItem(info["name"])
-                    base_tooltip = str(entry.get("url") or "")
-                name_item.setIcon(self._blank_icon)
-                name_item.setData(Qt.ItemDataRole.UserRole, info["source"])
-                status_text = self._row_status(info)
-                tooltip = base_tooltip
-                if tooltip:
-                    tooltip += "\n"
-                name_item.setToolTip(tooltip + status_text)
-                type_item = QTableWidgetItem(info["type_label"])
-                size_item = QTableWidgetItem(info["size_label"])
-                status_item = QTableWidgetItem(status_text)
-                if info["source"] == "catalog" and info["name"] == self._failed_name and self._download_error:
-                    status_item.setToolTip(self._download_error)
-                self.table.setItem(row, 0, name_item)
-                self.table.setItem(row, 1, type_item)
-                self.table.setItem(row, 2, size_item)
-                self.table.setItem(row, 3, status_item)
+            for info in local_rows:
+                self._insert_model_row(info)
+            if catalog_rows:
+                self._insert_section_header("Not installed", separator=bool(local_rows))
+            for info in catalog_rows:
+                self._insert_model_row(info)
 
             target_row = -1
             if previous_key is not None:
@@ -545,7 +631,8 @@ class ModelTab(QWidget):
         self._update_buttons()
 
     def _update_selection_indicator(self, selected_path: str | None) -> None:
-        for row, info in enumerate(self._rows):
+        for info in self._rows:
+            row = int(info["table_row"])
             item = self.table.item(row, 0)
             if item is None:
                 continue
@@ -613,15 +700,40 @@ class ModelTab(QWidget):
     def _on_row_selected(self) -> None:
         if self._loading:
             return
+        row = self.table.currentRow()
+        if 0 <= row < len(self._table_rows) and self._table_rows[row] is None:
+            # Section header: restore the active model row instead of keeping a
+            # meaningless header selection.
+            self._loading = True
+            try:
+                selected = self.controller.selected_model()
+                target = (
+                    self._row_for_local_path(str(selected.get("path") or ""))
+                    if selected is not None
+                    else -1
+                )
+                if target >= 0:
+                    self.table.selectRow(target)
+                else:
+                    self.table.clearSelection()
+                    self.table.setCurrentItem(None)
+            finally:
+                self._loading = False
+            self._update_buttons()
+            return
         info = self._selected_row_info()
         if info is not None and info["source"] == "local":
             self.controller.select_model(info["model"]["path"])
+        if self._hover_row == row:
+            self._set_hover_row(-1)
         self._update_buttons()
 
     def _on_row_activated(self, row: int, _column: int) -> None:
-        if 0 <= row < len(self._rows) and self._rows[row]["source"] == "catalog":
-            self.table.selectRow(row)
-            self.start_download()
+        if 0 <= row < len(self._table_rows):
+            info = self._table_rows[row]
+            if info is not None and info["source"] == "catalog":
+                self.table.selectRow(row)
+                self.start_download()
 
     def _refresh_all(self) -> None:
         self.controller.refresh_models()
@@ -1280,8 +1392,16 @@ class ShortcutTab(QWidget):
 
         self.instructions = QTextBrowser()
         self.instructions.setOpenExternalLinks(False)
+        self.instructions.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.instructions.setSizePolicy(
+            QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed
+        )
         self.instructions.setMinimumHeight(180)
-        layout.addWidget(self.instructions, 1)
+        layout.addWidget(self.instructions)
+        self._fitting_instructions = False
+        self.instructions.document().documentLayout().documentSizeChanged.connect(
+            self._fit_instructions_height
+        )
 
         self.activation_combo.currentIndexChanged.connect(self._on_activation_changed)
         self.hold_threshold_spin.valueChanged.connect(self._on_hold_threshold_changed)
@@ -1289,6 +1409,31 @@ class ShortcutTab(QWidget):
 
         self.load_settings()
         self.refresh()
+
+    def _fit_instructions_height(self, *_args) -> None:
+        """Size the help box to its full content so it never scrolls internally."""
+        if self._fitting_instructions:
+            return
+        self._fitting_instructions = True
+        try:
+            doc = self.instructions.document()
+            width = max(120, self.instructions.viewport().width())
+            doc.setTextWidth(width)
+            doc_height = int(doc.documentLayout().documentSize().height())
+            margins = self.instructions.contentsMargins()
+            frame = self.instructions.frameWidth()
+            chrome = margins.top() + margins.bottom() + 2 * frame + 6
+            self.instructions.setFixedHeight(max(180, doc_height + chrome))
+        finally:
+            self._fitting_instructions = False
+
+    def showEvent(self, event) -> None:  # noqa: N802 - Qt API name
+        super().showEvent(event)
+        QTimer.singleShot(0, self._fit_instructions_height)
+
+    def resizeEvent(self, event) -> None:  # noqa: N802 - Qt API name
+        super().resizeEvent(event)
+        self._fit_instructions_height()
 
     def load_settings(self) -> None:
         s = self.controller.settings
@@ -1404,6 +1549,8 @@ class ShortcutTab(QWidget):
                Diagnostics tab.</p>
             """
         )
+        self._fit_instructions_height()
+        QTimer.singleShot(0, self._fit_instructions_height)
 
 def escape_html(text: str) -> str:
     return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")

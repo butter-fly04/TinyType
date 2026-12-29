@@ -243,17 +243,20 @@ Shortcut and app defaults follow Handy where practical:
 
 The `experiment/handy-ui-style` branch restyles the Qt Widgets UI while
 keeping TinyType's structure and behaviour: a narrow left sidebar with the
-TinyType mark, a dark palette (`#222226` background, muted grey text),
+TinyType mark, the warm dark palette (`#2c2b29` background, muted grey text),
 uppercase section headings above one bordered card per section, hairline
 dividers between rows, compact control radii and Fusion-drawn inputs/tables.
 Settings are not boxed individually; each section is a single bordered card.
 
 The Model page's models table fills its card edge-to-edge with no inner border
-of its own, shows at least six rows before scrolling internally, and marks the
+of its own, shows twelve rows before scrolling internally, and marks the
 active installed model with a violet check indicator plus bold text. There is
 no “Selected model: …” line below the list; the row itself is the selection.
-Installed and downloadable models share the same table, with inline download
-progress and cancel instead of a separate download dialog.
+Installed and downloadable models share the same table, separated by a hairline
+divider and an uppercase **Not installed** section header, with row hover
+highlighting and inline download progress/cancel instead of a separate
+download dialog. The Keyboard shortcut instructions expand to fit all of their
+text without an inner scrollbar.
 
 The accent is deliberately **violet/lavender** (`#b18cff` with `#7c5cc4` for
 filled primary actions) rather than the current desktop accent (KDE teal

@@ -4,8 +4,8 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from PySide6.QtCore import QByteArray, QMimeData
-from PySide6.QtGui import QGuiApplication, QPalette
+from PySide6.QtCore import QByteArray, QEvent, QMimeData, Qt
+from PySide6.QtGui import QGuiApplication, QMouseEvent, QPalette
 from PySide6.QtWidgets import QApplication, QComboBox, QFrame, QGroupBox, QLabel, QPushButton
 
 from tinytype import app as app_module
@@ -678,8 +678,10 @@ def test_model_tab_empty_state_and_import_hide(qapp, tmp_path):
         fallback_count = len(downloads.fallback_catalog())
         # With no local models the merged list still shows downloadable TinyASR
         # models from the built-in catalog.
-        assert mt.table.rowCount() == fallback_count
+        assert mt.table.rowCount() == fallback_count + 1
         assert mt.table.isHidden() is False
+        # Even with no installed models the downloadable section is labelled.
+        assert mt._table_rows[0] is None
         assert mt.find_model_row("en-ru-uk.tzf.gz", source="catalog") >= 0
         assert not hasattr(mt, "empty_label")
         assert not hasattr(mt, "path_label")
@@ -693,7 +695,7 @@ def test_model_tab_empty_state_and_import_hide(qapp, tmp_path):
         qapp.processEvents()
         row = mt.find_model_row("outside.tzf", source="local")
         assert row >= 0
-        assert mt.table.rowCount() == fallback_count + 1
+        assert mt.table.rowCount() == fallback_count + 2
         assert icon_has_visible_pixels(mt.table.item(row, 0).icon())
         assert mt.remove_btn.isEnabled() is True
         assert mt.language_combo.isEnabled() is False  # fake .tzf has unreadable metadata
@@ -701,7 +703,7 @@ def test_model_tab_empty_state_and_import_hide(qapp, tmp_path):
         mt._remove_selected()
         qapp.processEvents()
         assert mt.find_model_row("outside.tzf") < 0
-        assert mt.table.rowCount() == fallback_count
+        assert mt.table.rowCount() == fallback_count + 1
         assert settings.get("model_path") == ""
         assert settings.get("hidden_models") == [str(model.resolve())]
     finally:
@@ -751,7 +753,7 @@ def test_model_tab_selecting_row_updates_controller(qapp, tmp_path):
         window.close()
 
 
-def test_model_table_fits_six_rows_without_its_own_scroll(qapp, tmp_path):
+def test_model_table_fits_twelve_rows_and_has_not_installed_section(qapp, tmp_path):
     scan = tmp_path / "models"
     for i in range(8):
         make_tiny_model(scan, f"model-{i}.tzf")
@@ -763,12 +765,55 @@ def test_model_table_fits_six_rows_without_its_own_scroll(qapp, tmp_path):
         qapp.processEvents()
         mt = window.model_tab
         assert mt.find_model_row("model-7.tzf", source="local") >= 0
-        assert mt.table.rowCount() == 8 + len(downloads.fallback_catalog())
+        assert mt.table.rowCount() == 8 + len(downloads.fallback_catalog()) + 1
         assert mt.table.property("embedded") is True
         row_height = mt.table.verticalHeader().defaultSectionSize()
         header_height = mt.table.horizontalHeader().height()
-        assert mt.table.minimumHeight() >= header_height + 6 * row_height
-        assert mt.table.viewport().height() >= 6 * row_height
+        section_height = 39
+        # Twelve model rows fit without the table's own scrollbar, even with
+        # the section header between installed and not-installed models.
+        assert mt.table.minimumHeight() >= header_height + 12 * row_height + section_height
+        assert mt.table.viewport().height() >= 12 * row_height + section_height
+
+        # Installed models come first, then a spaced divider with a
+        # "Not installed" header, then the downloadable catalog models.
+        last_local = mt.find_model_row("model-7.tzf", source="local")
+        first_catalog = mt.find_model_row("am.tzf.gz", source="catalog")
+        assert first_catalog == last_local + 2
+        header_row = last_local + 1
+        assert mt._table_rows[header_row] is None
+        assert mt.table.rowHeight(header_row) == section_height
+        header_widget = mt.table.cellWidget(header_row, 0)
+        assert header_widget is not None
+        assert [label.text() for label in header_widget.findChildren(QLabel)] == ["Not installed"]
+        assert header_widget.findChildren(QFrame, "rowDivider")
+
+        # Hovering an unselected model row highlights the whole row.
+        selected_row = mt.table.currentRow()
+        hover_row = mt.find_model_row("model-3.tzf", source="local")
+        assert hover_row != selected_row
+        rect = mt.table.visualItemRect(mt.table.item(hover_row, 0))
+        point = rect.center()
+        move = QMouseEvent(
+            QEvent.Type.MouseMove,
+            point,
+            point,
+            Qt.MouseButton.NoButton,
+            Qt.MouseButton.NoButton,
+            Qt.KeyboardModifier.NoModifier,
+        )
+        qapp.sendEvent(mt.table.viewport(), move)
+        assert mt._hover_row == hover_row
+        hover_color = mt.table.item(hover_row, 0).background().color().name().lower()
+        assert hover_color == "#444240"
+        for column in range(mt.table.columnCount()):
+            assert (
+                mt.table.item(hover_row, column).background().color().name().lower()
+                == hover_color
+            )
+        qapp.sendEvent(mt.table.viewport(), QEvent(QEvent.Type.Leave))
+        assert mt._hover_row == -1
+        assert mt.table.item(hover_row, 0).background().style() == Qt.BrushStyle.NoBrush
         # The table fills the bordered models card edge-to-edge, like the old
         # download dialog's table filled its remaining space.
         table_holder = mt.table.parentWidget()
@@ -923,6 +968,39 @@ def test_controller_shortcut_listener_lifecycle(qapp, tmp_path, monkeypatch):
     assert "unavailable" in controller2.shortcut_status
     assert "already in use" in controller2.shortcut_status
     assert notes and notes[-1][1] is True
+
+
+def test_shortcut_instructions_show_all_text_without_inner_scroll(qapp, tmp_path):
+    model = make_tiny_model(tmp_path / "models")
+    settings = make_settings(tmp_path, str(model.resolve()))
+    controller, engine, recorder, pasted, clipboard = make_controller(tmp_path, settings=settings)
+    window = MainWindow(controller, tray_available=False)
+    try:
+        window.show()
+        window.tabs.setCurrentIndex(2)
+        for _ in range(10):
+            qapp.processEvents()
+        ins = window.shortcut_tab.instructions
+        assert ins.verticalScrollBarPolicy() == Qt.ScrollBarPolicy.ScrollBarAlwaysOff
+        assert "Built-in global shortcut" in ins.toPlainText()
+        assert "Diagnostics tab" in ins.toPlainText()
+        assert ins.verticalScrollBar().maximum() == 0
+        doc_height = ins.document().documentLayout().documentSize().height()
+        assert ins.viewport().height() >= doc_height
+        tall_height = ins.height()
+        assert tall_height > 600
+
+        # Shrinking the window reflows the text and grows the box instead of
+        # introducing an internal scrollbar.
+        window.resize(900, 700)
+        for _ in range(10):
+            qapp.processEvents()
+        assert ins.verticalScrollBar().maximum() == 0
+        doc_height = ins.document().documentLayout().documentSize().height()
+        assert ins.viewport().height() >= doc_height
+        assert ins.height() >= tall_height
+    finally:
+        window.close()
 
 
 def test_shortcut_tab_and_easy_handy_settings(qapp, tmp_path, monkeypatch):
@@ -1233,7 +1311,7 @@ def test_model_tab_catalog_error_and_download_failure(qapp, tmp_path):
             and "Could not reach Hugging Face" in mt.status_label.text(),
         )
         # Falls back to the built-in catalog when the API cannot be reached.
-        assert mt.table.rowCount() == len(downloads.fallback_catalog())
+        assert mt.table.rowCount() == len(downloads.fallback_catalog()) + 1
         assert mt.find_model_row("am.tzf.gz", source="catalog") >= 0
 
         dest = tmp_path / "models-dest"
@@ -1488,12 +1566,12 @@ def test_main_window_tabs_at_top_and_status_controls_on_model_page(qapp, tmp_pat
 def test_handy_theme_uses_violet_accent_and_section_cards(qapp, tmp_path):
     from tinytype.ui import theme
 
-    # The background is the readable dark shade selected from the previews and
+    # The background reverted to the warm dark shade of the earlier UI and
     # the accent is deliberately distinct from the desktop's teal accent.
-    assert theme.BG.lower() == "#222226"
+    assert theme.BG.lower() == "#2c2b29"
     assert theme.ACCENT.lower() == "#b18cff"
     assert theme.ACCENT.lower() not in {"#00d3b8"}
-    assert qapp.palette().color(QPalette.ColorRole.Window).name().lower() == "#222226"
+    assert qapp.palette().color(QPalette.ColorRole.Window).name().lower() == "#2c2b29"
     assert (
         qapp.palette().color(QPalette.ColorRole.Highlight).name().lower()
         == theme.ACCENT_STRONG
