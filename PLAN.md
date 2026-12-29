@@ -102,6 +102,13 @@ macOS/Windows only. See "Tooling notes" below.
       name `Icon=tinytype` (with the SVG installed into hicolor) instead of an unchanged
       absolute source path; reinstall with `scripts/install_desktop.sh` and rebuild KDE's
       sycoca cache so the application menu picks up icon changes.
+- [x] **M15 Sensitive temporary transcript clipboard write** — clipboard paste marks the
+      temporary transcript as sensitive so clipboard managers such as Klipper do not add
+      dictation text to history: `WaylandClipboard.write_text(..., sensitive=True)` runs
+      `wl-copy --sensitive -- <text>` (falling back to plain `wl-copy` on older
+      wl-clipboard), and the Qt/X11 backend sets `x-kde-passwordManagerHint=secret` on a
+      `QMimeData`. Restoring the saved clipboard and explicit `copy_to_clipboard` remain
+      normal non-sensitive writes. Tests cover the flag, fallback, and Qt MIME hint.
 
 ## Tooling notes / known gaps (updated as we go)
 
@@ -158,5 +165,11 @@ macOS/Windows only. See "Tooling notes" below.
 - **`kwtype` vs TinyType**: `~/.local/bin/kwtype` is the separate KWtype CLI helper
   (Sporif/KWtype, MIT) built for KDE Wayland direct typing. TinyType invokes it only as
   an optional text-injection tool; TinyType's own launcher is `~/.local/bin/tinytype`.
+- **Sensitive clipboard verification**: `wl-clipboard 2.2.1` exposes
+  `x-kde-passwordManagerHint` for `wl-copy --sensitive`; a unique marker written through
+  `WaylandClipboard.write_text(marker, sensitive=True)` was readable on the clipboard and
+  did not appear in `~/.local/share/klipper/history3.sqlite` after 1.1 s, and the saved
+  original clipboard restored intact. Explicit Copy buttons and `copy_to_clipboard` paste
+  handling still leave normal clipboard entries.
 - Not implemented (deliberately, v1): live streaming preview/overlay, sound feedback, LLM
   post-processing, app updater, deleting downloaded models from the UI.

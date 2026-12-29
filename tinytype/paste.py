@@ -163,7 +163,7 @@ class ClipboardBackend(Protocol):
 
     def snapshot(self) -> ClipboardSnapshot | None: ...
     def restore(self, snapshot: ClipboardSnapshot | None) -> None: ...
-    def write_text(self, text: str) -> None: ...
+    def write_text(self, text: str, *, sensitive: bool = False) -> None: ...
     def clear(self) -> None: ...
     def read_primary(self) -> str | None: ...
     def write_primary(self, text: str) -> None: ...
@@ -263,7 +263,12 @@ class WaylandClipboard:
             return False
         return proc.returncode == 0
 
-    def write_text(self, text: str) -> None:
+    def write_text(self, text: str, *, sensitive: bool = False) -> None:
+        if sensitive and self._copy(["--sensitive", "--", text]):
+            return
+        if sensitive:
+            # Older wl-clipboard releases reject --sensitive; keep paste working.
+            log.debug("wl-copy --sensitive failed; retrying without the hint")
         if not self._copy(["--", text]):
             raise PasteError("wl-copy failed to write the clipboard")
 
@@ -909,7 +914,10 @@ def paste_via_clipboard(
             log.warning("Could not put the transcript on the primary selection: %s", exc)
 
     try:
-        clipboard.write_text(text)
+        # Mark the temporary transcript as sensitive so clipboard managers
+        # such as Klipper do not keep it in history; the user's saved
+        # clipboard is restored with a normal (non-sensitive) write below.
+        clipboard.write_text(text, sensitive=True)
     except Exception as exc:
         if primary_written:
             try:

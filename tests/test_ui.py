@@ -432,6 +432,11 @@ def test_qt_clipboard_bridge_worker_and_restore(qapp):
         rich_snap = clip.snapshot()
         clip.write_text("replaced")
         assert cb.text() == "replaced"
+        clip.write_text("secret transcript", sensitive=True)
+        assert cb.text() == "secret transcript"
+        sensitive_mime = cb.mimeData()
+        assert sensitive_mime is not None
+        assert bytes(sensitive_mime.data("x-kde-passwordManagerHint")) == b"secret"
         clip.restore(rich_snap)
         restored = cb.mimeData()
         assert bytes(restored.data("application/x-tinytype-test")) == b"abc123"

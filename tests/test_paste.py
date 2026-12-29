@@ -35,8 +35,8 @@ class FakeClipboard:
     def restore(self, snapshot):
         self.events.append(("restore", snapshot.text if snapshot else None))
 
-    def write_text(self, text):
-        self.events.append(("write_text", text))
+    def write_text(self, text, *, sensitive=False):
+        self.events.append(("write_text", text, sensitive))
 
     def clear(self):
         self.events.append(("clear",))
@@ -91,7 +91,7 @@ def test_shift_insert_saves_writes_restores_in_order():
         ("snapshot", "old"),
         ("read_primary", "old-primary"),
         ("write_primary", "hello"),
-        ("write_text", "hello"),
+        ("write_text", "hello", True),
         ("key", "shift_insert"),
         ("restore", "old"),
         ("restore_primary", "old-primary"),
@@ -169,8 +169,9 @@ def test_trailing_space_and_copy_to_clipboard_happens_after_restore():
         )
     assert result.status == "pasted"
     assert result.text == "hello "
-    assert events[-1] == ("write_text", "hello ")
+    assert events[-1] == ("write_text", "hello ", False)
     assert events[-2] == ("restore", "old")
+    assert ("write_text", "hello ", True) in events
 
 
 def test_delays_use_configured_milliseconds_and_auto_submit():
@@ -223,7 +224,7 @@ def test_method_none_skips_everything_but_copy_to_clipboard():
         "hello", make_settings(paste_method="none", clipboard_handling="copy_to_clipboard"), clip2
     )
     assert result.status == "skipped"
-    assert clip2.events == [("write_text", "hello")]
+    assert clip2.events == [("write_text", "hello", False)]
 
 
 def test_direct_method_delegates_without_clipboard():
@@ -632,6 +633,25 @@ def test_wayland_clipboard_write_text_and_read_primary():
         assert clip.read_primary() is None
 
 
+def test_wayland_clipboard_write_text_sensitive_adds_flag_and_falls_back():
+    clip = P.WaylandClipboard()
+    calls = []
+    with mock.patch.object(clip, "_copy", side_effect=lambda args: calls.append(args) or True):
+        clip.write_text("secret", sensitive=True)
+        clip.write_text("plain")
+    assert calls == [
+        ["--sensitive", "--", "secret"],
+        ["--", "plain"],
+    ]
+
+    # Older wl-copy without --sensitive still gets the transcript copied.
+    calls.clear()
+    results = iter([False, True])
+    with mock.patch.object(clip, "_copy", side_effect=lambda args: calls.append(args) or next(results)):
+        clip.write_text("secret", sensitive=True)
+    assert calls == [["--sensitive", "--", "secret"], ["--", "secret"]]
+
+
 def test_actual_wl_clipboard_roundtrip_on_wayland():
     if not P.is_wayland() or not P.is_tool_available("wl-copy") or not P.is_tool_available("wl-paste"):
         pytest.skip("wl-clipboard / Wayland session not available")
@@ -640,7 +660,8 @@ def test_actual_wl_clipboard_roundtrip_on_wayland():
     clip = P.WaylandClipboard()
     original = clip.snapshot()
     try:
-        clip.write_text("tinytype clipboard test ✓")
+        # Sensitive so the test write does not land in Klipper's history.
+        clip.write_text("tinytype clipboard test ✓", sensitive=True)
         snap = clip.snapshot()
         assert snap is not None and snap.is_text and snap.text == "tinytype clipboard test ✓"
     finally:

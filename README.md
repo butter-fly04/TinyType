@@ -73,13 +73,18 @@ Standard directories used:
   - `shift_insert` (default), `ctrl_v`, `ctrl_shift_v`: clipboard paste with
     save/restore. `shift_insert` also saves/writes/restores the PRIMARY
     selection, because many terminals paste PRIMARY on Shift+Insert.
+    The temporary transcript write is marked sensitive (`wl-copy --sensitive`
+    on Wayland, `x-kde-passwordManagerHint` via Qt on X11) so clipboard
+    history managers such as Klipper do not record it; the saved clipboard is
+    restored unchanged.
   - `direct`: type characters directly with `kwtype` / `wtype` / `dotool` /
     `ydotool` / `xdotool`.
   - `external_script`: run a program with the transcript as `$1`.
   - `none`: transcribe only (text stays in **Last transcript** and **History**).
   - Other options: typing tool for direct mode, delays before/after paste,
     clipboard handling (`dont_modify` restores the previous clipboard;
-    `copy_to_clipboard` leaves the transcript), trailing space, auto-submit key.
+    `copy_to_clipboard` leaves the transcript on the clipboard as a normal
+    copy), trailing space, auto-submit key.
   - Clipboard chords and auto-submit fall back to X11 XTest (`libX11` +
     `libXtst`) when no external tool (`dotool`, `ydotool`, `xdotool`, `wtype`)
     is installed — the same fallback Handy gets from enigo. This works under

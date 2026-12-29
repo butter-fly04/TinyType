@@ -138,8 +138,18 @@ class QtClipboard:
 
         self.bridge.call(write)
 
-    def write_text(self, text: str) -> None:
-        self.bridge.call(lambda: _clipboard().setText(text, QClipboard.Mode.Clipboard))
+    def write_text(self, text: str, *, sensitive: bool = False) -> None:
+        def write():
+            cb = _clipboard()
+            if not sensitive:
+                cb.setText(text, QClipboard.Mode.Clipboard)
+                return
+            md = QMimeData()
+            md.setText(text)
+            md.setData("x-kde-passwordManagerHint", QByteArray(b"secret"))
+            cb.setMimeData(md, QClipboard.Mode.Clipboard)
+
+        self.bridge.call(write)
 
     def clear(self) -> None:
         self.bridge.call(lambda: _clipboard().clear(QClipboard.Mode.Clipboard))
