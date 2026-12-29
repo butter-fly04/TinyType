@@ -98,6 +98,10 @@ macOS/Windows only. See "Tooling notes" below.
 - [x] **M13 Slightly shorter icon proportions** — trimmed the bubble height to an
       approximately 56x52 footprint (slightly wider than tall, matching Live Caption's
       221x211 shape) and tightened the waveform bars; tests assert the aspect ratio.
+- [x] **M14 Desktop menu icon refresh** — desktop entry now uses the standard icon theme
+      name `Icon=tinytype` (with the SVG installed into hicolor) instead of an unchanged
+      absolute source path; reinstall with `scripts/install_desktop.sh` and rebuild KDE's
+      sycoca cache so the application menu picks up icon changes.
 
 ## Tooling notes / known gaps (updated as we go)
 
@@ -113,8 +117,10 @@ macOS/Windows only. See "Tooling notes" below.
   focused window.
 - **Desktop launcher**: `scripts/install_desktop.sh` installs
   `~/.local/share/applications/tinytype.desktop`, an SVG icon, a `~/Desktop/TinyType.desktop`
-  shortcut and `~/.local/bin/tinytype`. Double-clicking `kwtype` cannot open TinyType because
-  `kwtype` is a CLI helper, not the GUI.
+  shortcut and `~/.local/bin/tinytype`. The entry uses `Icon=tinytype` from the hicolor
+  theme; after changing the SVG, run the installer and `kbuildsycoca6 --noincremental` so
+  KDE's application menu drops its cached icon. Double-clicking `kwtype` cannot open
+  TinyType because `kwtype` is a CLI helper, not the GUI.
 - **Host tools on 2026-12-28**: `wl-copy`/`wl-paste`, `arecord`, `ffmpeg` and the new `kwtype`
   are present. `wtype`, `dotool`, `ydotool`, `xdotool` are not. Handy's working config uses
   `paste_method=ctrl_v` and gets Ctrl+V through enigo/XTest under KDE Wayland (Handy log shows
