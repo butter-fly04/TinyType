@@ -49,8 +49,9 @@ from ..config import (
 )
 from ..app import IDLE, RECORDING, TRANSCRIBING, Controller
 from ..x11 import ShortcutError, parse_shortcut
+from . import icons
 from .sidebar import SidebarNav
-from .theme import apply_theme
+from .theme import ACCENT, MUTED, apply_theme
 
 _METHOD_LABELS = {
     "shift_insert": "Shift+Insert",
@@ -100,7 +101,7 @@ def _copy_to_clipboard(button: QPushButton, text: str) -> None:
 
 
 def _page_layout(widget: QWidget) -> QVBoxLayout:
-    """Handy-style page layout: the sidebar scroll wrapper supplies padding."""
+    """Page layout: the sidebar scroll wrapper supplies the padding."""
     layout = QVBoxLayout(widget)
     layout.setContentsMargins(0, 0, 0, 0)
     layout.setSpacing(20)
@@ -121,7 +122,7 @@ def _section_title(text: str) -> QLabel:
 
 
 def _settings_section(title: str | None = None) -> tuple[QWidget, QVBoxLayout]:
-    """Handy ``SettingsGroup``: uppercase heading above one divided card.
+    """Settings group: uppercase heading above one divided card.
 
     The heading lives outside the border and rows inside the card are separated
     by hairline rules instead of each setting being boxed on its own.
@@ -188,7 +189,7 @@ def _add_setting_row(
     description: str | QWidget | None = None,
     expand: bool = False,
 ) -> QWidget:
-    """Append a Handy-style setting row (title left, control right)."""
+    """Append a setting row (title left, control right)."""
     row, layout = _new_setting_row()
     left = _setting_label(title, description)
     if expand:
@@ -241,6 +242,8 @@ class ModelTab(QWidget):
         self.window = window
         self._loading = False
         self._models: list[dict] = []
+        self._check_icon = icons.check_icon(ACCENT)
+        self._blank_icon = icons.blank_icon()
 
         layout = _page_layout(self)
         intro = _muted_label(
@@ -296,7 +299,10 @@ class ModelTab(QWidget):
         self.table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
         self.table.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
         self.table.horizontalHeader().setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
-        self.table.setMinimumHeight(160)
+        self.table.setProperty("embedded", True)
+        # Room for six rows plus the header, so the model list does not need
+        # its own scrollbar for the usual handful of models.
+        self.table.setMinimumHeight(270)
         _tune_table(self.table)
         self.table.itemSelectionChanged.connect(self._on_row_selected)
         table_layout.addWidget(self.table, 1)
@@ -307,11 +313,6 @@ class ModelTab(QWidget):
         self.empty_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         table_layout.addWidget(self.empty_label)
 
-        self.path_label = QLabel()
-        self.path_label.setWordWrap(True)
-        self.path_label.setProperty("muted", True)
-        self.path_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-        table_layout.addWidget(self.path_label)
         models_body.addWidget(table_holder, 1)
         layout.addWidget(models_section, 1)
 
@@ -357,6 +358,7 @@ class ModelTab(QWidget):
                 self.table.insertRow(row)
                 name_item = QTableWidgetItem(model.get("display_name") or model.get("name", ""))
                 name_item.setToolTip(model.get("path", ""))
+                name_item.setIcon(self._blank_icon)
                 type_item = QTableWidgetItem(model.get("type_label", ""))
                 size_item = QTableWidgetItem(model.get("size_label", ""))
                 self.table.setItem(row, 0, name_item)
@@ -414,18 +416,28 @@ class ModelTab(QWidget):
             self._loading = False
         self._update_details(model)
 
+    def _update_selection_indicator(self, selected_path: str | None) -> None:
+        for row, model in enumerate(self._models):
+            item = self.table.item(row, 0)
+            if item is None:
+                continue
+            selected = bool(selected_path) and model.get("path") == selected_path
+            item.setIcon(self._check_icon if selected else self._blank_icon)
+            font = item.font()
+            font.setBold(selected)
+            item.setFont(font)
+
     def _update_details(self, model: dict | None) -> None:
         self._loading = True
         try:
             self.remove_btn.setEnabled(model is not None)
+            self._update_selection_indicator(model.get("path") if model else None)
             if model is None:
-                self.path_label.setText("No model selected.")
                 self.language_combo.clear()
                 self.language_combo.addItem("Select a model first", None)
                 self.language_combo.setEnabled(False)
                 return
 
-            self.path_label.setText(f"Selected model: {model['path']}")
             kind = model.get("kind")
             langs: tuple[str, ...] | None = None
             if kind in ("tinyasr", "whisper"):
@@ -531,8 +543,7 @@ class PasteTab(QWidget):
 
         layout = _page_layout(self)
         intro = _muted_label(
-            "How the transcript is delivered to the focused application. These "
-            "defaults mirror Handy on Linux."
+            "How the transcript is delivered to the focused application."
         )
         layout.addWidget(intro)
 
@@ -543,7 +554,7 @@ class PasteTab(QWidget):
         for value in PASTE_METHODS:
             label = _METHOD_LABELS.get(value, value)
             if value == "shift_insert":
-                label += " (Handy default)"
+                label += " (default)"
             self.method_combo.addItem(label, value)
 
         self.method_help = _muted_label()
@@ -822,11 +833,9 @@ class ShortcutTab(QWidget):
 
         intro = _muted_label(
             "<b>TinyType registers the global shortcut itself</b> using X11/XWayland "
-            "(the same XGrabKey mechanism Handy's Tauri shortcut uses under KDE Wayland), "
-            "so you do not need to add a shortcut in desktop settings. The default is "
-            "<b>Ctrl+Alt+Space</b>, which avoids Handy's Ctrl+Space. On a pure Wayland "
-            "session without XWayland, or if a key is already taken, use the fallback "
-            "commands below."
+            "(XGrabKey), so you do not need to add a shortcut in desktop settings. The "
+            "default is <b>Ctrl+Alt+Space</b>. On a pure Wayland session without "
+            "XWayland, or if a key is already taken, use the fallback commands below."
         )
         intro.setWordWrap(True)
         intro.setTextFormat(Qt.TextFormat.RichText)
@@ -981,7 +990,7 @@ class ShortcutTab(QWidget):
     def _on_shortcut_status(self, message: str, active: bool) -> None:
         if not message:
             self.status_label.setText("Global shortcut not started.")
-            self.status_label.setStyleSheet("color: #a9a7a5;")
+            self.status_label.setStyleSheet(f"color: {MUTED};")
             return
         self.status_label.setText(message)
         self.status_label.setStyleSheet(
@@ -1031,11 +1040,11 @@ class ShortcutTab(QWidget):
             f"""
             <h3>Built-in global shortcut</h3>
             <p>The shortcut at the top of this tab is grabbed directly on the X11/XWayland
-               root window (same as Handy), so it works while any app has focus. Press and
-               hold it to record; release to stop (or tap to toggle depending on Activation).
-               If another program already owns the key (for example Handy's Ctrl+Space),
-               TinyType reports the conflict instead of stealing it — choose a free
-               combination such as <b>Ctrl+Alt+Space</b> or close the other program.</p>
+               root window, so it works while any app has focus. Press and hold it to
+               record; release to stop (or tap to toggle depending on Activation). If
+               another program already owns the key, TinyType reports the conflict instead
+               of stealing it — choose a free combination such as <b>Ctrl+Alt+Space</b> or
+               close the other program.</p>
             <h3>Fallback: KDE Plasma (Wayland or X11)</h3>
             <ol>
               <li>Open <i>System Settings → Keyboard → Shortcuts</i>.</li>
@@ -1102,7 +1111,7 @@ class HistoryTab(QWidget):
         self.limit_spin.setRange(1, 100)
         self.limit_spin.setSuffix(" transcripts")
         self.limit_spin.setMinimumWidth(180)
-        self.limit_spin.setToolTip("How many history entries to keep (Handy default: 5)")
+        self.limit_spin.setToolTip("How many history entries to keep (default: 5)")
         self.limit_spin.setValue(int(self.controller.settings.get("history_limit") or 5))
         _add_setting_row(history_body, "Keep last", self.limit_spin)
         layout.addWidget(history_section)
@@ -1390,7 +1399,7 @@ class MainWindow(QMainWindow):
         root.setContentsMargins(0, 0, 0, 0)
         root.setSpacing(0)
 
-        # Handy-style left navigation rail; the Model page still owns the
+        # Left navigation rail; the Model page still owns the
         # status/recording controls and last transcript at its top.
         self.status_panel = self._build_status_panel()
 

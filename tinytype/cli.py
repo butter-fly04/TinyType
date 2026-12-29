@@ -32,7 +32,7 @@ def build_parser() -> argparse.ArgumentParser:
         help=(
             "Toggle recording on/off. Sent to the running instance if there is one, "
             "otherwise TinyType starts and begins recording. Use this as the command "
-            "for your desktop's custom shortcut (Handy's Wayland approach)."
+            "for your desktop's custom shortcut."
         ),
     )
     parser.add_argument(
@@ -244,7 +244,7 @@ def _cmd_gui(args) -> int:
         if send_command(forward):
             return 0
         if args.cancel and not args.toggle_transcription:
-            # Cancel with nothing running is a no-op (Handy semantics).
+            # Cancel with nothing running is a no-op.
             return 0
     else:
         if send_command(["--show"]):

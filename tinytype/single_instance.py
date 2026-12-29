@@ -1,11 +1,11 @@
 """Single-instance command forwarding over a Unix socket.
 
-Handy uses Tauri's single-instance plugin so that running ``handy
---toggle-transcription`` from a desktop-environment shortcut forwards the flag
-to the already-running app (or starts it).  On Wayland global shortcuts belong
-to the desktop environment, so this CLI/socket path *is* the shortcut
-mechanism.  TinyType implements the same idea with a small line-delimited JSON
-protocol on a private Unix socket.
+Running TinyType again with ``--toggle-transcription`` from a
+desktop-environment shortcut forwards the flag to the already-running app
+(or starts it).  On Wayland global shortcuts belong to the desktop
+environment, so this CLI/socket path *is* the shortcut mechanism.  TinyType
+implements this with a small line-delimited JSON protocol on a private Unix
+socket.
 """
 
 from __future__ import annotations

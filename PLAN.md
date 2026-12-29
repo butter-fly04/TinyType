@@ -109,16 +109,19 @@ macOS/Windows only. See "Tooling notes" below.
       wl-clipboard), and the Qt/X11 backend sets `x-kde-passwordManagerHint=secret` on a
       `QMimeData`. Restoring the saved clipboard and explicit `copy_to_clipboard` remain
       normal non-sensitive writes. Tests cover the flag, fallback, and Qt MIME hint.
-- [x] **M16 Handy-style UI restyle (experiment branch `experiment/handy-ui-style`, `main`
-      untouched at M15)** — added `tinytype/ui/theme.py` (Handy warm dark palette, Fusion
+- [x] **M16 UI restyle (experiment branch `experiment/handy-ui-style`, `main`
+      untouched at M15)** — added `tinytype/ui/theme.py` (`#141618` dark palette, Fusion
       style, QSS) and `tinytype/ui/sidebar.py` (178 px left rail with painted icons and a
       centred scrollable page column exposing a `QTabWidget`-like API). Main window and
-      download dialog use Handy's `SettingsGroup` layout: uppercase section heading outside
-      one bordered rounded card per section, hairline dividers between title-left/control-right
-      rows, no per-setting borders and no nested boxes for status/Last transcript. Violet
-      accent (`#b18cff` / `#7c5cc4`) replaces the desktop's teal accent and Handy's pink for
-      active navigation, primary buttons, checkboxes, focus, progress and selection. All
-      original tabs, controls, labels and information are retained; downloads stay in the
+      download dialog use uppercase section headings outside one bordered rounded card per
+      section, hairline dividers between title-left/control-right rows, no per-setting
+      borders and no nested boxes for status/Last transcript. The models table is embedded
+      in its card without an inner border, is at least tall enough for six rows without its
+      own scrollbar, marks the active row with a violet check icon and bold text, and no
+      longer prints a “Selected model: …” path line. Violet accent (`#b18cff` / `#7c5cc4`)
+      replaces the desktop's teal accent for active navigation, primary buttons, checkboxes,
+      focus, progress and selection. Visible app text no longer mentions Handy. All original
+      tabs, controls, labels and information are retained; downloads stay in the
       `DownloadModelsDialog` and no features were added.
 
 ## Tooling notes / known gaps (updated as we go)

@@ -1,10 +1,10 @@
 """Built-in global shortcut listener using XGrabKey (X11/XWayland).
 
-Handy/Tauri can register global shortcuts on KDE Wayland because XWayland
+Global shortcuts can be registered on KDE Wayland because XWayland
 still exposes the X11 root window: the global-hotkey crate grabs the key on
 the root window and receives KeyPress/KeyRelease events while any app (native
-Wayland or X11) has focus.  This listener mirrors that so TinyType's default
-``ctrl+space`` push-to-talk works without adding a custom desktop shortcut.
+Wayland or X11) has focus.  This listener uses the root window so TinyType's default
+``ctrl+alt+space`` push-to-talk works without adding a custom desktop shortcut.
 
 A 50 ms release grace ignores X11 auto-repeat (which can arrive as
 Release+Press pairs); key repeats while held are also ignored.
@@ -22,7 +22,7 @@ from . import x11
 
 log = logging.getLogger("tinytype.global_shortcut")
 
-# Same timings as Handy's transcription coordinator.
+# Shortcut timings.
 DEBOUNCE_SECONDS = 0.03
 RELEASE_GRACE_SECONDS = 0.05
 

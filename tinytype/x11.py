@@ -1,10 +1,9 @@
 """Minimal X11/XTest bindings via ctypes (no extra Python packages).
 
-Handy's Linux key-injection fallback is ``enigo``, which on X11/XWayland uses
-XTest (``libXtst``).  Handy's global-shortcut plugin uses XGrabKey through
-``global-hotkey``; that works under KDE Wayland because XWayland still exposes
-the X11 root window.  TinyType mirrors both with direct ctypes calls to
-``libX11`` and ``libXtst``, including on KDE Wayland with ``DISPLAY=:0``.
+The key-injection fallback uses XTest (``libXtst``) on X11/XWayland.
+The global shortcut uses XGrabKey; that works under KDE Wayland because
+XWayland still exposes the X11 root window.  TinyType uses direct ctypes calls
+to ``libX11`` and ``libXtst``, including on KDE Wayland with ``DISPLAY=:0``.
 """
 
 from __future__ import annotations
@@ -137,7 +136,7 @@ def _key_token(token: str) -> tuple[str, str]:
 def parse_shortcut(binding: str) -> ParsedShortcut:
     """Parse ``ctrl+shift+space`` into modifiers and a main key.
 
-    Modifier names follow Handy/Tauri accelerators (``ctrl``, ``shift``,
+    Modifier names follow common accelerator notation (``ctrl``, ``shift``,
     ``alt``/``option``, ``super``/``meta``/``cmd``).  Names are case
     insensitive; whitespace around ``+`` is ignored.
     """
@@ -397,7 +396,7 @@ def keysym_to_keycode(x11, display: int, keysym_name: str) -> int:
 def inject_key_combo(modifiers: tuple[str, ...] | list[str], key: str, *, hold_ms: int = 100) -> None:
     """Press modifiers + key via XTest, hold briefly, release in reverse.
 
-    Mirrors Handy's enigo path: modifier press, key click, sleep, modifier
+    Modifier press, key click, sleep, modifier
     release.  Raises X11Unavailable/ShortcutError on failure.
     """
     x11, xtst = _ensure_xlib()
@@ -460,7 +459,7 @@ def grab_shortcut(display: int, parsed: ParsedShortcut) -> tuple[int, int, int]:
         if error == BAD_ACCESS:
             raise ShortcutError(
                 f"Shortcut '{parsed.canonical}' is already in use by another application "
-                "(for example Handy or a desktop shortcut)"
+                "(for example another application or a desktop shortcut)"
             )
         raise ShortcutError(f"Could not grab shortcut '{parsed.canonical}' (X11 error {error})")
     return root, keycode, parsed.modifier_mask & ~ignored

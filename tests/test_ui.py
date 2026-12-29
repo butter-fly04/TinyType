@@ -6,7 +6,7 @@ from types import SimpleNamespace
 import pytest
 from PySide6.QtCore import QByteArray, QMimeData
 from PySide6.QtGui import QGuiApplication, QPalette
-from PySide6.QtWidgets import QApplication, QFrame, QGroupBox, QLabel, QPushButton
+from PySide6.QtWidgets import QApplication, QComboBox, QFrame, QGroupBox, QLabel, QPushButton
 
 from tinytype import app as app_module
 from tinytype import audio, models, paste
@@ -32,6 +32,15 @@ def wait_until(qapp, predicate, timeout=4.0):
         time.sleep(0.005)
     qapp.processEvents()
     return bool(predicate())
+
+
+def icon_has_visible_pixels(icon) -> bool:
+    image = icon.pixmap(16, 16).toImage()
+    return any(
+        image.pixelColor(x, y).alpha() > 0
+        for y in range(image.height())
+        for x in range(image.width())
+    )
 
 
 def make_tiny_model(scan_dir: Path, name: str = "tiny.tzf") -> Path:
@@ -491,7 +500,7 @@ def test_window_construction_tabs_and_settings_persistence(qapp, tmp_path):
         assert settings.get("model_path") == str(whisper.resolve())
         assert window.model_tab.table.rowCount() == 1
         assert window.model_tab.table.item(0, 0).text() == whisper.name
-        assert window.model_tab.path_label.text().startswith("Selected model: ")
+        assert icon_has_visible_pixels(window.model_tab.table.item(0, 0).icon())
         assert window.model_tab.language_combo.isEnabled()
         assert window.model_tab.language_combo.count() == len(models.WHISPER_LANGUAGES) + 1
         assert window.model_tab.language_combo.itemData(0) == ""
@@ -666,7 +675,8 @@ def test_model_tab_empty_state_and_import_hide(qapp, tmp_path):
         assert mt.table.isHidden() is True
         assert mt.empty_label.isHidden() is False
         assert "No models found" in mt.empty_label.text()
-        assert "No model selected" in mt.path_label.text()
+        assert not hasattr(mt, "path_label")
+        assert mt.table.property("embedded") is True
         assert mt.language_combo.isEnabled() is False
         assert mt.remove_btn.isEnabled() is False
 
@@ -677,7 +687,7 @@ def test_model_tab_empty_state_and_import_hide(qapp, tmp_path):
         assert mt.table.rowCount() == 1
         assert mt.table.isHidden() is False
         assert mt.empty_label.isHidden() is True
-        assert mt.path_label.text() == f"Selected model: {model.resolve()}"
+        assert icon_has_visible_pixels(mt.table.item(0, 0).icon())
         assert mt.remove_btn.isEnabled() is True
         assert mt.language_combo.isEnabled() is False  # fake .tzf has unreadable metadata
 
@@ -707,11 +717,39 @@ def test_model_tab_selecting_row_updates_controller(qapp, tmp_path):
         # Rows are sorted by name: a.tzf (0), b.tzf.gz (1).
         assert settings.get("model_path") == str(b.resolve())
         assert controller.selected_model()["path"] == str(b.resolve())
+        assert not icon_has_visible_pixels(mt.table.item(0, 0).icon())
+        assert icon_has_visible_pixels(mt.table.item(1, 0).icon())
+        assert mt.table.item(1, 0).font().bold() is True
+        assert mt.table.item(0, 0).font().bold() is False
 
-        # External selection (controller API) updates the table selection.
+        # External selection (controller API) updates the table selection and
+        # moves the check indicator to the active model.
         controller.select_model(str(a.resolve()))
         assert mt.table.currentRow() == 0
         assert settings.get("model_path") == str(a.resolve())
+        assert icon_has_visible_pixels(mt.table.item(0, 0).icon())
+        assert not icon_has_visible_pixels(mt.table.item(1, 0).icon())
+    finally:
+        window.close()
+
+
+def test_model_table_fits_six_rows_without_its_own_scroll(qapp, tmp_path):
+    scan = tmp_path / "models"
+    for i in range(8):
+        make_tiny_model(scan, f"model-{i}.tzf")
+    settings = make_settings(tmp_path)
+    controller, engine, recorder, pasted, clipboard = make_controller(tmp_path, settings=settings)
+    window = MainWindow(controller, tray_available=False)
+    try:
+        window.show()
+        qapp.processEvents()
+        mt = window.model_tab
+        assert mt.table.rowCount() == 8
+        assert mt.table.property("embedded") is True
+        row_height = mt.table.verticalHeader().defaultSectionSize()
+        header_height = mt.table.horizontalHeader().height()
+        assert mt.table.minimumHeight() >= header_height + 6 * row_height
+        assert mt.table.viewport().height() >= 6 * row_height
     finally:
         window.close()
 
@@ -1314,7 +1352,7 @@ def test_main_window_tabs_at_top_and_status_controls_on_model_page(qapp, tmp_pat
         ):
             assert mt.isAncestorOf(widget)
 
-        # Handy-style navigation lives in a left rail beside the scrollable
+        # Navigation lives in a left rail beside the scrollable
         # page content rather than in a tab strip above it.
         sidebar = window.tabs.findChild(QFrame, "sidebar")
         assert sidebar is not None
@@ -1355,11 +1393,12 @@ def test_main_window_tabs_at_top_and_status_controls_on_model_page(qapp, tmp_pat
 def test_handy_theme_uses_violet_accent_and_section_cards(qapp, tmp_path):
     from tinytype.ui import theme
 
-    # The accent is deliberately distinct from the desktop's teal accent and
-    # Handy's own pink.
+    # The background is the requested near-black shade and the accent is
+    # deliberately distinct from the desktop's teal accent.
+    assert theme.BG.lower() == "#141618"
     assert theme.ACCENT.lower() == "#b18cff"
-    assert theme.ACCENT.lower() not in {"#00d3b8", "#faa2ca", "#f28cbb"}
-    assert qapp.palette().color(QPalette.ColorRole.Window).name().lower() == theme.BG
+    assert theme.ACCENT.lower() not in {"#00d3b8"}
+    assert qapp.palette().color(QPalette.ColorRole.Window).name().lower() == "#141618"
     assert (
         qapp.palette().color(QPalette.ColorRole.Highlight).name().lower()
         == theme.ACCENT_STRONG
@@ -1379,7 +1418,7 @@ def test_handy_theme_uses_violet_accent_and_section_cards(qapp, tmp_path):
         window.show()
         qapp.processEvents()
 
-        # Sections are Handy SettingsGroups: one bordered card per section with
+        # Sections are grouped cards: one bordered card per section with
         # the heading outside and rows divided by hairlines. No QGroupBox
         # floating titles and no border per individual setting.
         assert window.findChildren(QGroupBox) == []
@@ -1403,5 +1442,18 @@ def test_handy_theme_uses_violet_accent_and_section_cards(qapp, tmp_path):
         # never via one-off inline stylesheets unless recording.
         assert window.toggle_btn.property("variant") == "primary"
         assert window.toggle_btn.objectName() == "recordButton"
+
+        # The reference application's name no longer appears in UI text,
+        # tooltips, dropdown entries or the shortcut help.
+        for label in window.findChildren(QLabel):
+            assert "handy" not in label.text().lower()
+        for combo in window.findChildren(QComboBox):
+            for i in range(combo.count()):
+                assert "handy" not in combo.itemText(i).lower()
+        for widget in window.findChildren(QPushButton):
+            assert "handy" not in widget.text().lower()
+            assert "handy" not in widget.toolTip().lower()
+        assert "handy" not in window.shortcut_tab.instructions.toPlainText().lower()
+        assert "handy" not in window.history_tab.limit_spin.toolTip().lower()
     finally:
         window.close()

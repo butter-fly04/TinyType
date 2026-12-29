@@ -1,4 +1,4 @@
-"""Handy-style left sidebar navigation for the TinyType window."""
+"""Left sidebar navigation for the TinyType window."""
 
 from __future__ import annotations
 
@@ -73,7 +73,7 @@ def nav_icon(name: str, *, active: bool = False) -> QIcon:
 
 
 class SidebarNav(QWidget):
-    """Left Handy-style navigation rail + scrollable stacked pages.
+    """Left navigation rail + scrollable stacked pages.
 
     Exposes a small QTabWidget-like API (``count``, ``widget``, ``currentIndex``,
     ``setCurrentIndex``, ``setCurrentWidget``, ``indexOf`` and

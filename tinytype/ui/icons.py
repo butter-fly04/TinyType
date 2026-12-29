@@ -132,6 +132,40 @@ def _tray_pixmap(color: str, size: int) -> QPixmap:
     return pm
 
 
+def check_pixmap(color: str, size: int = 16) -> QPixmap:
+    """A crisp check mark used beside the selected model row."""
+    ratio = 2
+    pm = QPixmap(size * ratio, size * ratio)
+    pm.fill(Qt.GlobalColor.transparent)
+    pm.setDevicePixelRatio(ratio)
+    painter = QPainter(pm)
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+    painter.scale(size / 16.0, size / 16.0)
+    pen = QPen(QColor(color))
+    pen.setWidthF(2.0)
+    pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+    pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
+    painter.setPen(pen)
+    path = QPainterPath()
+    path.moveTo(3.5, 8.2)
+    path.lineTo(6.4, 11.1)
+    path.lineTo(12.5, 5.0)
+    painter.drawPath(path)
+    painter.end()
+    return pm
+
+
+def check_icon(color: str, size: int = 16) -> QIcon:
+    return QIcon(check_pixmap(color, size))
+
+
+def blank_icon(size: int = 16) -> QIcon:
+    """Transparent icon reserving the indicator space on unselected rows."""
+    pm = QPixmap(size, size)
+    pm.fill(Qt.GlobalColor.transparent)
+    return QIcon(pm)
+
+
 def app_icon(recording: bool = False) -> QIcon:
     icon = QIcon()
     for size in (16, 22, 24, 32, 48, 64, 128, 256):

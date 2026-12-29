@@ -41,7 +41,7 @@ _METHOD_LABELS = {
 def set_process_name(name: str = "tinytype") -> None:
     """Set /proc/self/comm so ``pkill -USR2 -n tinytype`` can find the app.
 
-    Handy documents that shortcut; a Python process is otherwise named
+    A Python process is otherwise named
     ``python3`` and would never match.
     """
     try:
@@ -98,7 +98,7 @@ class Controller(QObject):
         self._cancel_event: threading.Event | None = None
         self._current_audio: Path | None = None
 
-        # Global shortcut state (mirrors Handy's activation modes).
+        # Global shortcut state.
         self._shortcut_queue: queue.Queue[tuple[bool, float]] = queue.Queue()
         self._shortcut_listener: global_shortcut.X11ShortcutListener | None = None
         self._shortcuts_enabled = False
@@ -171,7 +171,7 @@ class Controller(QObject):
         self.refresh_models()
 
     def unload_model(self) -> bool:
-        """Unload the cached model (Handy's tray "Unload Model")."""
+        """Unload the cached model."""
         if self.state != IDLE:
             return False
         loaded = getattr(self.engine, "loaded_model", None)
@@ -222,7 +222,7 @@ class Controller(QObject):
         """Start the built-in X11/XWayland global shortcut listener.
 
         Called by the GUI (and not by headless tests) so Ctrl+Space works
-        without adding a custom shortcut in desktop settings, just like Handy.
+        without adding a custom shortcut in desktop settings.
         """
         self._shortcuts_enabled = True
         self.apply_global_shortcut()
@@ -300,7 +300,7 @@ class Controller(QObject):
         self._shortcut_pressed_at = 0.0
 
     def handle_shortcut_event(self, pressed: bool, at: float | None = None) -> None:
-        """Apply Handy's shortcut activation modes to a press/release edge.
+        """Apply shortcut activation modes to a press/release edge.
 
         * push_to_talk: press starts recording, release stops.
         * toggle: press starts/stops, releases ignored.
@@ -783,7 +783,7 @@ def run_gui(args) -> int:
     poll_timer.timeout.connect(pump_commands)
     poll_timer.start()
 
-    # Built-in global shortcut (X11/XWayland XGrabKey), like Handy's default.
+    # Built-in global shortcut (X11/XWayland XGrabKey).
     controller.start_global_shortcuts()
 
     if getattr(args, "toggle_transcription", False):

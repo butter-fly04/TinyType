@@ -1,9 +1,6 @@
-"""Linux text input and clipboard pasting — ported from Handy.
+"""Linux text input and clipboard pasting.
 
-Reference: cjpais/Handy ``src-tauri/src/clipboard.rs`` and
-``src-tauri/src/primary_selection.rs`` (main, 2026-12-28).
-
-Handy's Linux strategy, reproduced here:
+The Linux strategy implemented here:
 
 * **Clipboard paste** (Ctrl+V / Ctrl+Shift+V / Shift+Insert): save the current
   clipboard (and PRIMARY for Shift+Insert), write the transcript, send the key
@@ -16,11 +13,10 @@ Handy's Linux strategy, reproduced here:
   but fails hands over to the next one.
 * **Direct typing**: ``kwtype`` first on KDE Wayland, then ``wtype`` (not
   KDE/GNOME), ``dotool``, ``ydotool``; on X11 ``xdotool`` then ``ydotool``.
-* Handy falls back to ``enigo`` when no native tool works.  On Linux enigo
-  injects key chords through X11 XTest (``libX11``/``libXtst``), which also
-  works under KDE Wayland via XWayland.  TinyType mirrors that fallback with
-  ctypes calls to the same libraries (``tinytype.x11``), so Ctrl+V /
-  Ctrl+Shift+V / Shift+Insert and auto-submit work without dotool/ydotool.
+* Tool fallback for key injection through X11 XTest (``libX11``/``libXtst``),
+  which also works under KDE Wayland via XWayland.  TinyType uses ctypes calls
+  to the same libraries (``tinytype.x11``), so Ctrl+V / Ctrl+Shift+V /
+  Shift+Insert and auto-submit work without dotool/ydotool.
 """
 
 from __future__ import annotations
@@ -40,10 +36,10 @@ from . import x11
 
 log = logging.getLogger("tinytype.paste")
 
-# A frozen selection owner must not hang the paste (Handy's READ_TIMEOUT).
+# A frozen selection owner must not hang the paste (read timeout).
 PRIMARY_READ_TIMEOUT = 0.5
 CLIPBOARD_READ_TIMEOUT = 1.0
-# Delay before auto-submit's Return, as in Handy.
+# Delay before auto-submit's Return.
 AUTO_SUBMIT_DELAY = 0.05
 
 _EXTRA_TOOL_DIRS = (Path.home() / ".local" / "bin",)
@@ -104,7 +100,7 @@ def is_tool_available(name: str) -> bool:
 
 
 def available_typing_tools() -> list[str]:
-    """Tools for the UI, in Handy's order, always starting with ``auto``."""
+    """Tools for the UI, starting with ``auto``."""
     tools = ["auto"]
     for name in ("kwtype", "wtype", "dotool", "ydotool", "xdotool"):
         if is_tool_available(name):
@@ -183,7 +179,7 @@ _TEXT_MIMES = {
 class WaylandClipboard:
     """Clipboard + PRIMARY selection via ``wl-copy`` / ``wl-paste``.
 
-    Mirrors Handy's use of wl-clipboard for PRIMARY and its ``wl-copy`` path
+    Uses wl-clipboard for PRIMARY and its ``wl-copy`` path
     for writing the clipboard on Wayland.
     """
 
@@ -249,7 +245,7 @@ class WaylandClipboard:
             return False
         try:
             # wl-copy forks a selection daemon; null stdio keeps it from
-            # holding our pipes open (Handy's wl-copy wrappers do the same).
+            # holding our pipes open (wl-copy wrappers do the same).
             proc = subprocess.run(
                 [exe, *args],
                 input=input_bytes,
@@ -606,7 +602,7 @@ def send_key_combo_via_xdotool(method: str) -> None:
 
 
 def xtest_available() -> bool:
-    """Whether the X11 XTest fallback (Handy's enigo equivalent) can be used."""
+    """Whether the X11 XTest fallback can be used."""
     try:
         return x11.xtest_available()
     except Exception:  # noqa: BLE001
@@ -623,7 +619,7 @@ def inject_xtest_key_combo(
 
 
 def send_key_combo_via_xtest(method: str) -> None:
-    """Fallback matching Handy's enigo: Ctrl+V / Ctrl+Shift+V / Shift+Insert via XTest."""
+    """Fallback key injection: Ctrl+V / Ctrl+Shift+V / Shift+Insert via XTest."""
     combos = {
         "ctrl_v": (("ctrl",), "v"),
         "ctrl_shift_v": (("ctrl", "shift"), "v"),
@@ -632,12 +628,12 @@ def send_key_combo_via_xtest(method: str) -> None:
     if combos is None:
         raise PasteError("Unsupported paste method")
     modifiers, key = combos
-    # Handy's legacy enigo path holds the modifier for 100 ms.
+    # Hold the modifier briefly before the key click.
     inject_xtest_key_combo(modifiers, key, hold_ms=100)
 
 
 def key_combo_tools() -> list[tuple[str, Callable[[str], None]]]:
-    """Ordered key-chord tools for this session, mirroring Handy."""
+    """Ordered key-chord tools for this session."""
     tools: list[tuple[str, Callable[[str], None]]] = []
     if is_wayland():
         # wtype does not work on KDE (no zwp_virtual_keyboard_manager_v1) or on
@@ -650,7 +646,7 @@ def key_combo_tools() -> list[tuple[str, Callable[[str], None]]]:
         tools.append(("xdotool", send_key_combo_via_xdotool))
     if is_tool_available("ydotool"):
         tools.append(("ydotool", send_key_combo_via_ydotool))
-    # Handy falls back to enigo (XTest) when no external tool worked.  On
+    # Fall back to XTest when no external tool worked.  On
     # KDE Wayland XWayland exposes DISPLAY, so this works there without
     # installing dotool/ydotool/wtype.
     if xtest_available():
@@ -687,7 +683,7 @@ _TYPING_DIRECT_TOOLS: dict[str, tuple[str, Callable[[str], None]]] = {
 
 
 def direct_typing_chain(preferred_tool: str) -> list[tuple[str, Callable[[str], None]]]:
-    """Ordered direct-typing tools for this session, mirroring Handy."""
+    """Ordered direct-typing tools for this session."""
     if preferred_tool != "auto":
         entry = _TYPING_DIRECT_TOOLS.get(preferred_tool)
         if entry is None:
@@ -717,7 +713,7 @@ def direct_typing_chain(preferred_tool: str) -> list[tuple[str, Callable[[str], 
 def try_direct_typing_linux(text: str, preferred_tool: str = "auto") -> str:
     """Type ``text`` directly with a Linux-native tool; return the tool used.
 
-    Unlike Handy, there is no enigo fallback: an unavailable or failing tool
+    There is no key-injection fallback here: an unavailable or failing tool
     raises :class:`PasteError` with an actionable message.
     """
     if preferred_tool != "auto":
@@ -937,7 +933,7 @@ def paste_via_clipboard(
     except Exception as exc:  # noqa: BLE001
         chord_error = exc if isinstance(exc, PasteError) else PasteError(str(exc))
 
-    # Always wait and restore, even when the chord failed (Handy does this so
+    # Always wait and restore, even when the chord failed (so
     # the transcript is never left sitting on the clipboard).
     sleep(delay_after_ms / 1000.0)
     try:
@@ -963,7 +959,7 @@ def _no_tool_message(method: str) -> str:
         hint = (
             "Install dotool or ydotool (or use Direct typing with kwtype), or make "
             "sure an X11/XWayland display (DISPLAY) with libX11 and libXtst is "
-            "available for the XTest fallback Handy uses via enigo."
+            "available for the XTest fallback."
         )
     elif where == "Wayland":
         hint = (

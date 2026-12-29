@@ -2,7 +2,7 @@
 
 On Wayland an unfocused app cannot reliably talk to the regular clipboard, so
 TinyType uses :class:`tinytype.paste.WaylandClipboard` there (``wl-copy`` /
-``wl-paste``), matching Handy.  On X11 ``QClipboard`` is the natural owner of
+``wl-paste``).  On X11 ``QClipboard`` is the natural owner of
 both the CLIPBOARD and PRIMARY selections.
 
 The paste worker runs on a background thread, while Qt clipboard objects may

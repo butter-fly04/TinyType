@@ -1,8 +1,7 @@
 """Persistent settings for TinyType.
 
 Stored as JSON in ``$XDG_CONFIG_HOME/tinytype/settings.json`` (usually
-``~/.config/tinytype/settings.json``).  Setting names mirror Handy's where a
-matching feature exists so the behaviour is easy to compare.
+``~/.config/tinytype/settings.json``).
 """
 
 from __future__ import annotations
@@ -21,7 +20,7 @@ from pathlib import Path
 APP_NAME = "tinytype"
 VERSION = "0.1.0"
 
-# Paste methods (Handy calls the clipboard ones ctrl_v / ctrl_shift_v / shift_insert).
+# Paste methods.
 PASTE_METHODS = ("shift_insert", "ctrl_v", "ctrl_shift_v", "direct", "external_script", "none")
 TYPING_TOOLS = ("auto", "kwtype", "wtype", "dotool", "ydotool", "xdotool")
 CLIPBOARD_HANDLING = ("dont_modify", "copy_to_clipboard")
@@ -69,7 +68,7 @@ def _autostart_command() -> str:
 
 
 def set_autostart(enabled: bool, *, exec_command: str | None = None) -> Path:
-    """Create or remove the XDG autostart desktop entry (Handy's autostart toggle)."""
+    """Create or remove the XDG autostart desktop entry."""
     path = autostart_path()
     if not enabled:
         try:
@@ -107,7 +106,7 @@ def default_settings() -> dict:
         "language": "",  # "" = model default / auto
         "threads": 4,
         "greedy": False,
-        # --- input / paste (Handy names & defaults) ---------------------
+        # --- input / paste ----------------------------------------------
         "paste_method": "shift_insert",
         "typing_tool": "auto",
         "paste_delay_ms": 60,
@@ -117,7 +116,7 @@ def default_settings() -> dict:
         "auto_submit_key": "enter",
         "append_trailing_space": False,
         "external_script_path": "",
-        # --- shortcuts (Handy names & defaults) -------------------------
+        # --- shortcuts --------------------------------------------------
         "transcribe_shortcut": "ctrl+alt+space",
         "shortcut_activation": "push_to_talk",
         "hold_threshold_ms": 300,

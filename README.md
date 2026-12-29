@@ -238,23 +238,29 @@ Shortcut and app defaults follow Handy where practical:
 
 ## UI style
 
-The `experiment/handy-ui-style` branch restyles the Qt Widgets UI using
-Handy's visual language while keeping TinyType's structure and behaviour:
-a narrow left sidebar with the TinyType mark, a warm dark palette (`#2c2b29`
-background, muted grey text), uppercase section headings above one bordered
-card per section, hairline dividers between rows, compact control radii and
-Fusion-drawn inputs/tables. Settings are not boxed individually; each section
-uses a single Handy `SettingsGroup`-style container.
+The `experiment/handy-ui-style` branch restyles the Qt Widgets UI while
+keeping TinyType's structure and behaviour: a narrow left sidebar with the
+TinyType mark, a dark palette (`#141618` background, muted grey text),
+uppercase section headings above one bordered card per section, hairline
+dividers between rows, compact control radii and Fusion-drawn inputs/tables.
+Settings are not boxed individually; each section is a single bordered card.
+
+The Model page's models table sits inside that card with no inner border of
+its own, is tall enough to show at least six models without scrolling
+internally, and marks the active row with a violet check indicator plus bold
+text. There is no “Selected model: …” line below the list; the row itself is
+the selection.
 
 The accent is deliberately **violet/lavender** (`#b18cff` with `#7c5cc4` for
 filled primary actions) rather than the current desktop accent (KDE teal
-`0,211,184`) or Handy's pink. It highlights the active sidebar item, primary
-buttons (Start Recording, Download Selected), checkboxes, focus borders,
-progress bars, table selection and control hover/focus states.
+`0,211,184`). It highlights the active sidebar item, primary buttons (Start
+Recording, Download Selected), checkboxes, focus borders, progress bars,
+selection indicators and control hover/focus states.
 
 Model downloads remain in the **Download models…** dialog, and no new
-features (for example model accuracy ratings) were added. See `PLAN.md` for
-the list of Handy features not present in TinyType.
+features (for example model accuracy ratings) were added. The app's visible
+text no longer refers to Handy. See `PLAN.md` for the port map and current
+limitations.
 
 ## Not included (v1)
 

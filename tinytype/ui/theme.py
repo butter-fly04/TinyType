@@ -1,12 +1,12 @@
-"""Handy-inspired visual theme for TinyType's Qt Widgets UI.
+"""Visual theme for TinyType's Qt Widgets UI.
 
-The layout language mirrors Handy's settings window: a narrow left sidebar
-with a brand mark and icon navigation, a centred scrollable content column,
-grouped cards with thin borders, soft 8-12 px corner radii and a small set of
-muted grey tokens on a warm dark background.
+A narrow left sidebar with a brand mark and icon navigation, a centred
+scrollable content column, grouped cards with thin borders, soft 8-12 px
+corner radii and a small set of muted grey tokens on a very dark background
+(``#141618``).
 
 The accent is deliberately a violet/lavender instead of the desktop's current
-teal accent (KDE ``AccentColor=0,211,184``) or Handy's own pink.
+teal accent (KDE ``AccentColor=0,211,184``).
 """
 
 from __future__ import annotations
@@ -16,34 +16,34 @@ from pathlib import Path
 from PySide6.QtGui import QColor, QPalette
 from PySide6.QtWidgets import QApplication
 
-# ---- Handy-like warm dark palette ----------------------------------------
+# ---- dark palette ------------------------------------------------------
 
-BG = "#2c2b29"
-BG_DEEP = "#242321"
+BG = "#141618"
+BG_DEEP = "#0e1011"
 TEXT = "#fbfbfb"
-MUTED = "#a9a7a5"
-FAINT = "#808080"
-LINE = "#3e3c3a"
-LINE_STRONG = "#6f6d6a"
-WASH = "#383735"
-WASH_HOVER = "#444240"
-DISABLED_BG = "#343230"
-DISABLED_TEXT = "#777471"
+MUTED = "#a3a8ad"
+FAINT = "#7c838a"
+LINE = "#282c30"
+LINE_STRONG = "#4a5057"
+WASH = "#1d2125"
+WASH_HOVER = "#282d32"
+DISABLED_BG = "#191c1f"
+DISABLED_TEXT = "#727980"
 
-# Distinct from the desktop's teal accent and from Handy's pink.
+# Violet accent, distinct from the desktop's teal accent.
 ACCENT = "#b18cff"
 ACCENT_STRONG = "#7c5cc4"
 ACCENT_HOVER = "#8b6bd6"
 ACCENT_PRESSED = "#6b4fb2"
 ACCENT_INK = "#211b2d"
-ACCENT_WASH = "#423a4b"
-ACCENT_HOVER_WASH = "#38343c"
+ACCENT_WASH = "#2e283c"
+ACCENT_HOVER_WASH = "#22212d"
 
-# Status colours (Handy dark-mode tokens).
+# Status colours.
 MOSS = "#86c9a4"
 WARNING = "#fbbf24"
 ERROR = "#f87171"
-ERROR_WASH = "#493533"
+ERROR_WASH = "#342122"
 
 _ASSETS = Path(__file__).resolve().parents[1] / "assets"
 _CHECK_ICON = (_ASSETS / "check.svg").as_posix()
@@ -242,9 +242,9 @@ QPushButton[variant="primary"]:pressed {{
     border-color: {ACCENT_PRESSED};
 }}
 QPushButton[variant="primary"]:disabled {{
-    background-color: #4a4160;
-    border-color: #4a4160;
-    color: #9b94aa;
+    background-color: #3e3455;
+    border-color: #3e3455;
+    color: #928aa3;
 }}
 QPushButton#recordButton {{
     padding: 9px 20px;
@@ -264,11 +264,11 @@ QLineEdit, QComboBox, QSpinBox, QPlainTextEdit, QTextBrowser, QTextEdit {{
     selection-color: #ffffff;
 }}
 QLineEdit:hover, QComboBox:hover, QSpinBox:hover, QPlainTextEdit:hover, QTextBrowser:hover, QTextEdit:hover {{
-    border-color: #817e79;
+    border-color: #5a6169;
 }}
 QLineEdit:focus, QComboBox:focus, QSpinBox:focus, QPlainTextEdit:focus, QTextBrowser:focus, QTextEdit:focus, QComboBox:on {{
     border-color: {ACCENT};
-    background-color: #3f3d3b;
+    background-color: #20252a;
 }}
 QLineEdit:disabled, QComboBox:disabled, QSpinBox:disabled, QPlainTextEdit:disabled, QTextBrowser:disabled, QTextEdit:disabled {{
     background-color: {DISABLED_BG};
@@ -276,7 +276,7 @@ QLineEdit:disabled, QComboBox:disabled, QSpinBox:disabled, QPlainTextEdit:disabl
     color: {DISABLED_TEXT};
 }}
 QLineEdit:read-only {{
-    background-color: #343331;
+    background-color: #171a1d;
 }}
 QPlainTextEdit, QTextEdit {{
     padding: 10px;
@@ -320,7 +320,7 @@ QSpinBox {{
 QSpinBox::up-button, QSpinBox::down-button {{
     subcontrol-origin: border;
     width: 22px;
-    background-color: #403e3c;
+    background-color: #24292e;
     border-left: 1px solid {LINE_STRONG};
 }}
 QSpinBox::up-button {{
@@ -375,7 +375,7 @@ QCheckBox::indicator:disabled {{
 /* ---- Tables ------------------------------------------------------------ */
 QTableWidget {{
     background-color: {BG};
-    alternate-background-color: #302f2d;
+    alternate-background-color: #181b1f;
     border: 1px solid {LINE};
     border-radius: 8px;
     gridline-color: {LINE};
@@ -388,6 +388,17 @@ QTableWidget::item {{
 QTableWidget::item:selected {{
     background-color: {ACCENT_WASH};
     color: {TEXT};
+}}
+QTableWidget[embedded="true"] {{
+    background-color: transparent;
+    border: none;
+    border-radius: 0;
+}}
+QTableWidget[embedded="true"] QHeaderView::section:first {{
+    border-top-left-radius: 0;
+}}
+QTableWidget[embedded="true"] QHeaderView::section:last {{
+    border-top-right-radius: 0;
 }}
 QHeaderView {{
     background-color: transparent;
@@ -465,13 +476,13 @@ QScrollBar:vertical {{
     margin: 2px;
 }}
 QScrollBar::handle:vertical {{
-    background: #5b5956;
+    background: #454b52;
     border-radius: 4px;
     min-height: 32px;
     margin: 0 2px;
 }}
 QScrollBar::handle:vertical:hover {{
-    background: #777470;
+    background: #5f666e;
 }}
 QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical,
 QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical {{
@@ -484,13 +495,13 @@ QScrollBar:horizontal {{
     margin: 2px;
 }}
 QScrollBar::handle:horizontal {{
-    background: #5b5956;
+    background: #454b52;
     border-radius: 4px;
     min-width: 32px;
     margin: 2px 0;
 }}
 QScrollBar::handle:horizontal:hover {{
-    background: #777470;
+    background: #5f666e;
 }}
 QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal,
 QScrollBar::add-page:horizontal, QScrollBar::sub-page:horizontal {{
@@ -501,7 +512,7 @@ QScrollBar::add-page:horizontal, QScrollBar::sub-page:horizontal {{
 
 
 def apply_theme(app: QApplication | None = None) -> None:
-    """Apply the Handy-inspired palette, Fusion style and stylesheet.
+    """Apply the palette, Fusion style and stylesheet.
 
     Idempotent: called from the GUI entry point and from the main window so
     tests and standalone dialogs get the same theme as the running app.
@@ -510,12 +521,12 @@ def apply_theme(app: QApplication | None = None) -> None:
         app = QApplication.instance()
     if app is None:
         return
-    if app.property("tinytypeHandyTheme"):
+    if app.property("tinytypeTheme"):
         return
     app.setStyle("Fusion")
     app.setPalette(_palette())
     app.setStyleSheet(STYLESHEET)
-    app.setProperty("tinytypeHandyTheme", True)
+    app.setProperty("tinytypeTheme", True)
 
 
 def repolish(widget) -> None:

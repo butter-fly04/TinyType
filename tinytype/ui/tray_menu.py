@@ -1,4 +1,4 @@
-"""System tray context menu, modelled on Handy's tray menu."""
+"""System tray context menu."""
 
 from __future__ import annotations
 
@@ -36,7 +36,7 @@ def _model_label(model: dict | None) -> str:
 
 
 class TrayMenu(QMenu):
-    """Right-click tray menu mirroring Handy's idle and busy layouts.
+    """Right-click tray menu with idle and busy layouts.
 
     The menu follows the controller signals so it stays correct even on tray
     implementations that show a cached menu (without ``aboutToShow``) and can
