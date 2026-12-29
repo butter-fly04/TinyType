@@ -7,7 +7,9 @@ last used one is kept alive between dictations.
 
 from __future__ import annotations
 
+import ctypes
 import subprocess
+import sys
 import threading
 from pathlib import Path
 from typing import Callable
@@ -22,6 +24,24 @@ MAX_CHUNK_SECONDS = 20.0  # Sherpa zipformer model cards recommend <= ~20 s per 
 
 class RecognizerError(RuntimeError):
     pass
+
+
+def _trim_native_heap() -> None:
+    """Return freed native model pages to the OS after unloading.
+
+    TinyASR and Sherpa free their model weights with ``free()``.  glibc often
+    keeps the freed arena resident, so RSS stays high until the allocator is
+    asked to release pages.  ``malloc_trim(0)`` makes the unload setting
+    actually reduce CPU memory usage on Linux; ignore platforms without it.
+    """
+    if not sys.platform.startswith("linux"):
+        return
+    try:
+        trim = getattr(ctypes.CDLL(None), "malloc_trim", None)
+        if trim is not None:
+            trim(0)
+    except (OSError, AttributeError):
+        pass
 
 
 # --------------------------------------------------------------------------
@@ -211,6 +231,7 @@ class RecognizerEngine:
             self._key = None
             self._impl = None
             self._model = None
+        _trim_native_heap()
 
     def _load(self, model: dict, language: str, greedy: bool, threads: int):
         kind = model.get("kind")

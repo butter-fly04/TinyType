@@ -194,6 +194,46 @@ def test_missing_model_reason_and_unsupported_kind(tmp_path):
         eng.transcribe({"kind": "mystery", "path": str(f)}, tmp_path / "a.wav")
 
 
+def test_engine_unload_clears_model_and_trims_native_heap(monkeypatch):
+    eng = recognizer.RecognizerEngine()
+    eng._key = ("tinyasr", "/a", "", 4)
+    eng._impl = object()
+    eng._model = {"name": "model.tzf", "display_name": "model.tzf"}
+    assert eng.loaded_model == "model.tzf"
+    trimmed = []
+    monkeypatch.setattr(recognizer, "_trim_native_heap", lambda: trimmed.append(True))
+    eng.unload()
+    assert eng.loaded_model is None
+    assert eng._impl is None and eng._key is None
+    assert trimmed == [True]
+    # Calling unload again is harmless.
+    eng.unload()
+    assert trimmed == [True, True]
+
+
+def test_trim_native_heap_is_best_effort(monkeypatch):
+    class FakeLibc:
+        def __init__(self, trim=None):
+            if trim is not None:
+                self.malloc_trim = trim
+
+    calls = []
+    monkeypatch.setattr(recognizer.sys, "platform", "linux")
+    monkeypatch.setattr(recognizer.ctypes, "CDLL", lambda name: FakeLibc(lambda flag: calls.append(flag)))
+    recognizer._trim_native_heap()
+    assert calls == [0]
+
+    # Old/non-glibc libc without malloc_trim, and CDLL failures, are ignored.
+    monkeypatch.setattr(recognizer.ctypes, "CDLL", lambda name: FakeLibc())
+    recognizer._trim_native_heap()
+
+    def fail(name):
+        raise OSError("no libc")
+
+    monkeypatch.setattr(recognizer.ctypes, "CDLL", fail)
+    recognizer._trim_native_heap()
+
+
 def test_cache_key_distinguishes_backends():
     k = recognizer._cache_key
     assert k({"kind": "tinyasr", "path": "/a"}, "bn", False, 4) == k({"kind": "tinyasr", "path": "/a"}, "", True, 4)
