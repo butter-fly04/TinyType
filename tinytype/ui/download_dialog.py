@@ -23,6 +23,7 @@ from PySide6.QtWidgets import (
 
 from .. import downloads
 from ..models import format_size
+from .theme import apply_theme
 
 log = logging.getLogger("tinytype.downloads.ui")
 
@@ -40,8 +41,9 @@ class DownloadModelsDialog(QDialog):
         dest_dir=None,
     ):
         super().__init__(parent)
+        apply_theme()
         self.setWindowTitle("Download TinyASR models")
-        self.resize(780, 520)
+        self.resize(820, 560)
         self.controller = controller
         self._dest_dir = Path(dest_dir) if dest_dir is not None else downloads.models_dir()
         self._catalog_fetcher = catalog_fetcher or downloads.fetch_catalog
@@ -57,6 +59,8 @@ class DownloadModelsDialog(QDialog):
         self._timer.timeout.connect(self._poll)
 
         layout = QVBoxLayout(self)
+        layout.setContentsMargins(20, 18, 20, 18)
+        layout.setSpacing(12)
         intro = QLabel(
             "Models are downloaded from "
             "<b>huggingface.co/TelegramMessenger/TinyASR</b> to "
@@ -64,6 +68,7 @@ class DownloadModelsDialog(QDialog):
             "to your model list automatically."
         )
         intro.setWordWrap(True)
+        intro.setProperty("muted", True)
         intro.setTextFormat(Qt.TextFormat.RichText)
         intro.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         layout.addWidget(intro)
@@ -71,6 +76,12 @@ class DownloadModelsDialog(QDialog):
         self.table = QTableWidget(0, 3)
         self.table.setHorizontalHeaderLabels(["Model", "Size", "Status"])
         self.table.verticalHeader().setVisible(False)
+        self.table.verticalHeader().setDefaultSectionSize(34)
+        self.table.horizontalHeader().setDefaultAlignment(
+            Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter
+        )
+        self.table.setShowGrid(False)
+        self.table.setAlternatingRowColors(True)
         self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
         self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
@@ -83,6 +94,7 @@ class DownloadModelsDialog(QDialog):
 
         self.status_label = QLabel("")
         self.status_label.setWordWrap(True)
+        self.status_label.setProperty("muted", True)
         self.status_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         layout.addWidget(self.status_label)
 
@@ -96,6 +108,7 @@ class DownloadModelsDialog(QDialog):
         self.refresh_btn = QPushButton("Refresh List")
         self.refresh_btn.clicked.connect(self.refresh_catalog)
         self.download_btn = QPushButton("Download Selected")
+        self.download_btn.setProperty("variant", "primary")
         self.download_btn.clicked.connect(self.start_download)
         self.cancel_download_btn = QPushButton("Cancel Download")
         self.cancel_download_btn.clicked.connect(self.cancel_download)

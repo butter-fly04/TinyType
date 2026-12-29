@@ -10,9 +10,13 @@ TinyType uses:
   (`tinytype/assets/silero_vad.onnx`) so no extra files are needed.
 - **Sherpa ONNX** Zipformer transducers (offline or streaming) and Whisper
   models, discovered from folders on disk.
-- **Python 3 + PySide6 (Qt Widgets)** for a native, basic UI and tray icon.
+- **Python 3 + PySide6 (Qt Widgets)** for a native UI and tray icon.
 - Handy's Linux paste/clipboard, X11/XTest fallback, tray menu, global-shortcut
   behaviour and model download flow ported to Python.
+- A Handy-inspired visual layout on the `experiment/handy-ui-style` branch
+  (left sidebar, warm dark palette, divided settings cards and a violet accent
+  distinct from the desktop's teal accent and Handy's pink). See **UI style**
+  below.
 
 ## Quick start
 
@@ -58,9 +62,12 @@ Standard directories used:
 
 ## Using TinyType
 
-- **Model tab** — the tabs sit at the top of the window; the Model page holds
-  the title, current status, Start/Stop and Cancel buttons, input level,
-  shortcut hint and Last transcript box, followed by model selection. Pick a
+- **Sidebar** — a Handy-style left rail switches between the Model, Paste &
+  Input, Shortcut, History and Diagnostics pages; each page scrolls in a centred
+  content column. The original tab set and all original controls are retained.
+- **Model page** — holds the title, current status, Start/Stop and Cancel
+  buttons, input level, shortcut hint and Last transcript box, followed by
+  model selection. Pick a
   model, download one, import one, refresh, remove from the list (without
   deleting files). **Download models…** lists TinyASR models from
   [TelegramMessenger/TinyASR](https://huggingface.co/TelegramMessenger/TinyASR/tree/main/models),
@@ -229,12 +236,33 @@ Shortcut and app defaults follow Handy where practical:
 `history_limit = 5`, `start_hidden = false`, `show_tray = true`,
 `autostart_enabled = false`.
 
+## UI style
+
+The `experiment/handy-ui-style` branch restyles the Qt Widgets UI using
+Handy's visual language while keeping TinyType's structure and behaviour:
+a narrow left sidebar with the TinyType mark, a warm dark palette (`#2c2b29`
+background, muted grey text), uppercase section headings above one bordered
+card per section, hairline dividers between rows, compact control radii and
+Fusion-drawn inputs/tables. Settings are not boxed individually; each section
+uses a single Handy `SettingsGroup`-style container.
+
+The accent is deliberately **violet/lavender** (`#b18cff` with `#7c5cc4` for
+filled primary actions) rather than the current desktop accent (KDE teal
+`0,211,184`) or Handy's pink. It highlights the active sidebar item, primary
+buttons (Start Recording, Download Selected), checkboxes, focus borders,
+progress bars, table selection and control hover/focus states.
+
+Model downloads remain in the **Download models…** dialog, and no new
+features (for example model accuracy ratings) were added. See `PLAN.md` for
+the list of Handy features not present in TinyType.
+
 ## Not included (v1)
 
 Deliberately left out to keep the app small: live streaming preview/overlay,
-sound feedback, LLM post-processing and in-app model downloads. Push-to-talk
-shortcuts and autostart are implemented. See `PLAN.md` for the port map
-against Handy and current limitations.
+sound feedback, LLM post-processing, an update checker, microphone/output
+device selection and deleting downloaded models from the UI. Push-to-talk
+shortcuts, autostart and the model download dialog are implemented. See
+`PLAN.md` for the port map against Handy and current limitations.
 
 ## Development and tests
 

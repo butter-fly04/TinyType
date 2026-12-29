@@ -5,8 +5,8 @@ from types import SimpleNamespace
 
 import pytest
 from PySide6.QtCore import QByteArray, QMimeData
-from PySide6.QtGui import QGuiApplication
-from PySide6.QtWidgets import QApplication
+from PySide6.QtGui import QGuiApplication, QPalette
+from PySide6.QtWidgets import QApplication, QFrame, QGroupBox, QLabel, QPushButton
 
 from tinytype import app as app_module
 from tinytype import audio, models, paste
@@ -1314,19 +1314,29 @@ def test_main_window_tabs_at_top_and_status_controls_on_model_page(qapp, tmp_pat
         ):
             assert mt.isAncestorOf(widget)
 
-        tabbar_y = window.tabs.tabBar().mapTo(
-            window, window.tabs.tabBar().rect().topLeft()
-        ).y()
-        status_y = window.status_label.mapTo(
+        # Handy-style navigation lives in a left rail beside the scrollable
+        # page content rather than in a tab strip above it.
+        sidebar = window.tabs.findChild(QFrame, "sidebar")
+        assert sidebar is not None
+        nav_buttons = window.tabs.findChildren(QPushButton, "navButton")
+        assert len(nav_buttons) == window.tabs.count() == 5
+        sidebar_right = sidebar.mapTo(window, sidebar.rect().topRight()).x()
+        page_left = mt.mapTo(window, mt.rect().topLeft()).x()
+        assert sidebar_right <= page_left
+
+        status_pos = window.status_label.mapTo(
             window, window.status_label.rect().topLeft()
-        ).y()
-        assert tabbar_y < status_y
+        )
+        nav_pos = nav_buttons[0].mapTo(window, nav_buttons[0].rect().topLeft())
+        assert nav_pos.x() < status_pos.x()
+        assert status_pos.x() > sidebar_right
 
         # Other pages no longer sit below the status/controls block.
         window.tabs.setCurrentWidget(window.paste_tab)
         qapp.processEvents()
         assert window.toggle_btn.isVisible() is False
         assert not window.paste_tab.isAncestorOf(window.toggle_btn)
+        assert all(button.isVisible() for button in nav_buttons)
         window.tabs.setCurrentWidget(mt)
         qapp.processEvents()
         assert window.toggle_btn.isVisible() is True
@@ -1338,5 +1348,60 @@ def test_main_window_tabs_at_top_and_status_controls_on_model_page(qapp, tmp_pat
         window.cancel_btn.click()
         assert controller.state == IDLE
         assert window.toggle_btn.text() == "Start Recording"
+    finally:
+        window.close()
+
+
+def test_handy_theme_uses_violet_accent_and_section_cards(qapp, tmp_path):
+    from tinytype.ui import theme
+
+    # The accent is deliberately distinct from the desktop's teal accent and
+    # Handy's own pink.
+    assert theme.ACCENT.lower() == "#b18cff"
+    assert theme.ACCENT.lower() not in {"#00d3b8", "#faa2ca", "#f28cbb"}
+    assert qapp.palette().color(QPalette.ColorRole.Window).name().lower() == theme.BG
+    assert (
+        qapp.palette().color(QPalette.ColorRole.Highlight).name().lower()
+        == theme.ACCENT_STRONG
+    )
+    stylesheet = qapp.styleSheet()
+    assert theme.ACCENT in stylesheet
+    assert "QPushButton#navButton:checked" in stylesheet
+    assert "QPushButton[variant=\"primary\"]" in stylesheet
+
+    model = make_tiny_model(tmp_path / "models")
+    settings = make_settings(tmp_path, str(model.resolve()))
+    controller, engine, recorder, pasted, clipboard = make_controller(
+        tmp_path, settings=settings
+    )
+    window = MainWindow(controller, tray_available=False)
+    try:
+        window.show()
+        qapp.processEvents()
+
+        # Sections are Handy SettingsGroups: one bordered card per section with
+        # the heading outside and rows divided by hairlines. No QGroupBox
+        # floating titles and no border per individual setting.
+        assert window.findChildren(QGroupBox) == []
+        groups = window.findChildren(QFrame, "settingsGroup")
+        assert len(groups) >= 6
+        headings = window.findChildren(QLabel, "sectionTitle")
+        assert {
+            "MODELS",
+            "OPTIONS",
+            "PASTE",
+            "APPLICATION",
+            "GLOBAL SHORTCUT",
+            "FALLBACK COMMANDS",
+            "HISTORY",
+            "LAST TRANSCRIPT",
+        } <= {heading.text() for heading in headings}
+        assert not any(group.isAncestorOf(heading) for group in groups for heading in headings)
+        assert window.findChildren(QFrame, "rowDivider")
+
+        # Primary actions and the recording button are styled via the theme,
+        # never via one-off inline stylesheets unless recording.
+        assert window.toggle_btn.property("variant") == "primary"
+        assert window.toggle_btn.objectName() == "recordButton"
     finally:
         window.close()

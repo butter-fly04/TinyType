@@ -18,8 +18,7 @@ from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
     QFileDialog,
-    QFormLayout,
-    QGroupBox,
+    QFrame,
     QHBoxLayout,
     QHeaderView,
     QLabel,
@@ -30,7 +29,6 @@ from PySide6.QtWidgets import (
     QProgressBar,
     QPushButton,
     QSpinBox,
-    QTabWidget,
     QTableWidget,
     QTableWidgetItem,
     QTextBrowser,
@@ -51,6 +49,8 @@ from ..config import (
 )
 from ..app import IDLE, RECORDING, TRANSCRIBING, Controller
 from ..x11 import ShortcutError, parse_shortcut
+from .sidebar import SidebarNav
+from .theme import apply_theme
 
 _METHOD_LABELS = {
     "shift_insert": "Shift+Insert",
@@ -99,6 +99,136 @@ def _copy_to_clipboard(button: QPushButton, text: str) -> None:
     QTimer.singleShot(1200, lambda: button.setText(original))
 
 
+def _page_layout(widget: QWidget) -> QVBoxLayout:
+    """Handy-style page layout: the sidebar scroll wrapper supplies padding."""
+    layout = QVBoxLayout(widget)
+    layout.setContentsMargins(0, 0, 0, 0)
+    layout.setSpacing(20)
+    return layout
+
+
+def _muted_label(text: str = "") -> QLabel:
+    label = QLabel(text)
+    label.setWordWrap(True)
+    label.setProperty("muted", True)
+    return label
+
+
+def _section_title(text: str) -> QLabel:
+    label = QLabel(text)
+    label.setObjectName("sectionTitle")
+    return label
+
+
+def _settings_section(title: str | None = None) -> tuple[QWidget, QVBoxLayout]:
+    """Handy ``SettingsGroup``: uppercase heading above one divided card.
+
+    The heading lives outside the border and rows inside the card are separated
+    by hairline rules instead of each setting being boxed on its own.
+    """
+    section = QWidget()
+    outer = QVBoxLayout(section)
+    outer.setContentsMargins(0, 0, 0, 0)
+    outer.setSpacing(8)
+    if title:
+        header = QHBoxLayout()
+        header.setContentsMargins(16, 0, 16, 0)
+        header.addWidget(_section_title(title))
+        header.addStretch(1)
+        outer.addLayout(header)
+    box = QFrame()
+    box.setObjectName("settingsGroup")
+    body = QVBoxLayout(box)
+    body.setContentsMargins(0, 0, 0, 0)
+    body.setSpacing(0)
+    outer.addWidget(box)
+    return section, body
+
+
+def _add_divider(body: QVBoxLayout) -> None:
+    if body.count() == 0:
+        return
+    divider = QFrame()
+    divider.setObjectName("rowDivider")
+    divider.setFixedHeight(1)
+    body.addWidget(divider)
+
+
+def _setting_label(title: str, description: str | QWidget | None = None) -> QWidget:
+    holder = QWidget()
+    holder.setObjectName("settingLabel")
+    layout = QVBoxLayout(holder)
+    layout.setContentsMargins(0, 0, 0, 0)
+    layout.setSpacing(3)
+    label = QLabel(title)
+    label.setObjectName("settingTitle")
+    label.setWordWrap(True)
+    layout.addWidget(label)
+    if isinstance(description, QWidget):
+        layout.addWidget(description)
+    elif description:
+        layout.addWidget(_muted_label(description))
+    return holder
+
+
+def _new_setting_row() -> tuple[QWidget, QHBoxLayout]:
+    row = QWidget()
+    row.setObjectName("settingRow")
+    layout = QHBoxLayout(row)
+    layout.setContentsMargins(16, 10, 16, 12)
+    layout.setSpacing(16)
+    return row, layout
+
+
+def _add_setting_row(
+    body: QVBoxLayout,
+    title: str,
+    control: QWidget | object,
+    *,
+    description: str | QWidget | None = None,
+    expand: bool = False,
+) -> QWidget:
+    """Append a Handy-style setting row (title left, control right)."""
+    row, layout = _new_setting_row()
+    left = _setting_label(title, description)
+    if expand:
+        left.setFixedWidth(170)
+    layout.addWidget(left, 0 if expand else 1)
+    if not expand:
+        layout.addStretch(0)
+    if isinstance(control, QWidget):
+        if expand:
+            layout.addWidget(control, 1)
+        else:
+            layout.addWidget(
+                control, 0, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
+            )
+    else:
+        layout.addLayout(control, 1 if expand else 0)
+    body.addWidget(row)
+    return row
+
+
+def _add_checkbox_row(body: QVBoxLayout, checkbox: QCheckBox) -> QWidget:
+    row = QWidget()
+    row.setObjectName("settingRow")
+    layout = QHBoxLayout(row)
+    layout.setContentsMargins(16, 10, 16, 10)
+    layout.addWidget(checkbox)
+    layout.addStretch(1)
+    body.addWidget(row)
+    return row
+
+
+def _tune_table(table: QTableWidget) -> None:
+    table.verticalHeader().setDefaultSectionSize(34)
+    table.horizontalHeader().setDefaultAlignment(
+        Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter
+    )
+    table.setShowGrid(False)
+    table.setAlternatingRowColors(True)
+
+
 # ==========================================================================
 # Model tab
 # ==========================================================================
@@ -112,15 +242,20 @@ class ModelTab(QWidget):
         self._loading = False
         self._models: list[dict] = []
 
-        layout = QVBoxLayout(self)
-        intro = QLabel(
+        layout = _page_layout(self)
+        intro = _muted_label(
             "Choose the model TinyType uses. Models are loaded on first use and kept "
             "in memory between dictations."
         )
-        intro.setWordWrap(True)
         layout.addWidget(intro)
 
-        buttons = QHBoxLayout()
+        models_section, models_body = _settings_section("MODELS")
+
+        toolbar = QWidget()
+        toolbar.setObjectName("settingRow")
+        buttons = QHBoxLayout(toolbar)
+        buttons.setContentsMargins(12, 10, 12, 10)
+        buttons.setSpacing(8)
         self.refresh_btn = QPushButton("Refresh")
         self.refresh_btn.clicked.connect(self.controller.refresh_models)
         self.download_btn = QPushButton("Download models…")
@@ -144,7 +279,13 @@ class ModelTab(QWidget):
         buttons.addWidget(self.import_folder_btn)
         buttons.addStretch(1)
         buttons.addWidget(self.remove_btn)
-        layout.addLayout(buttons)
+        models_body.addWidget(toolbar)
+        _add_divider(models_body)
+
+        table_holder = QWidget()
+        table_layout = QVBoxLayout(table_holder)
+        table_layout.setContentsMargins(12, 10, 12, 12)
+        table_layout.setSpacing(8)
 
         self.table = QTableWidget(0, 3)
         self.table.setHorizontalHeaderLabels(["Model", "Type", "Size"])
@@ -155,30 +296,38 @@ class ModelTab(QWidget):
         self.table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
         self.table.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
         self.table.horizontalHeader().setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
-        self.table.setMinimumHeight(140)
+        self.table.setMinimumHeight(160)
+        _tune_table(self.table)
         self.table.itemSelectionChanged.connect(self._on_row_selected)
-        layout.addWidget(self.table, 1)
+        table_layout.addWidget(self.table, 1)
 
         self.empty_label = QLabel()
         self.empty_label.setWordWrap(True)
+        self.empty_label.setProperty("muted", True)
         self.empty_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-        layout.addWidget(self.empty_label)
+        table_layout.addWidget(self.empty_label)
 
         self.path_label = QLabel()
         self.path_label.setWordWrap(True)
+        self.path_label.setProperty("muted", True)
         self.path_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-        layout.addWidget(self.path_label)
+        table_layout.addWidget(self.path_label)
+        models_body.addWidget(table_holder, 1)
+        layout.addWidget(models_section, 1)
 
-        options = QGroupBox("Options")
-        form = QFormLayout(options)
+        options_section, options_body = _settings_section("OPTIONS")
         self.language_combo = QComboBox()
+        self.language_combo.setMinimumWidth(280)
         self.threads_spin = QSpinBox()
         self.threads_spin.setRange(1, 32)
+        self.threads_spin.setMinimumWidth(140)
         self.greedy_check = QCheckBox("Greedy decoding (faster, slightly less accurate)")
-        form.addRow("Language", self.language_combo)
-        form.addRow("CPU threads", self.threads_spin)
-        form.addRow("", self.greedy_check)
-        layout.addWidget(options)
+        _add_setting_row(options_body, "Language", self.language_combo)
+        _add_divider(options_body)
+        _add_setting_row(options_body, "CPU threads", self.threads_spin)
+        _add_divider(options_body)
+        _add_checkbox_row(options_body, self.greedy_check)
+        layout.addWidget(options_section)
 
         self.language_combo.currentIndexChanged.connect(self._on_language_changed)
         self.threads_spin.valueChanged.connect(self._on_threads_changed)
@@ -380,85 +529,94 @@ class PasteTab(QWidget):
         self.window = window
         self._loading = False
 
-        layout = QVBoxLayout(self)
-        intro = QLabel(
+        layout = _page_layout(self)
+        intro = _muted_label(
             "How the transcript is delivered to the focused application. These "
             "defaults mirror Handy on Linux."
         )
-        intro.setWordWrap(True)
         layout.addWidget(intro)
 
-        group = QGroupBox("Paste")
-        form = QFormLayout(group)
+        paste_section, paste_body = _settings_section("PASTE")
 
         self.method_combo = QComboBox()
+        self.method_combo.setMinimumWidth(300)
         for value in PASTE_METHODS:
             label = _METHOD_LABELS.get(value, value)
             if value == "shift_insert":
                 label += " (Handy default)"
             self.method_combo.addItem(label, value)
-        form.addRow("Method", self.method_combo)
 
-        self.method_help = QLabel()
-        self.method_help.setWordWrap(True)
-        self.method_help.setStyleSheet("color: palette(mid);")
-        form.addRow("", self.method_help)
+        self.method_help = _muted_label()
+        _add_setting_row(paste_body, "Method", self.method_combo, description=self.method_help)
+        _add_divider(paste_body)
 
         self.tool_combo = QComboBox()
+        self.tool_combo.setMinimumWidth(260)
         self.tool_combo.setToolTip(
             "Tool used for Direct typing. Auto picks the first working tool for the "
             "current compositor (kwtype on KDE Wayland, wtype on other Wayland, "
             "xdotool on X11, then dotool / ydotool)."
         )
-        form.addRow("Typing tool", self.tool_combo)
+        _add_setting_row(paste_body, "Typing tool", self.tool_combo)
+        _add_divider(paste_body)
 
         self.delay_before_spin = QSpinBox()
         self.delay_before_spin.setRange(0, 5000)
         self.delay_before_spin.setSingleStep(10)
         self.delay_before_spin.setSuffix(" ms")
+        self.delay_before_spin.setMinimumWidth(140)
         self.delay_before_spin.setToolTip("Wait after writing the clipboard before sending the paste keys")
-        form.addRow("Delay before paste", self.delay_before_spin)
+        _add_setting_row(paste_body, "Delay before paste", self.delay_before_spin)
+        _add_divider(paste_body)
 
         self.delay_after_spin = QSpinBox()
         self.delay_after_spin.setRange(0, 5000)
         self.delay_after_spin.setSingleStep(50)
         self.delay_after_spin.setSuffix(" ms")
+        self.delay_after_spin.setMinimumWidth(140)
         self.delay_after_spin.setToolTip("Wait after sending the paste keys before restoring the clipboard")
-        form.addRow("Delay after paste", self.delay_after_spin)
+        _add_setting_row(paste_body, "Delay after paste", self.delay_after_spin)
+        _add_divider(paste_body)
 
         self.clipboard_combo = QComboBox()
+        self.clipboard_combo.setMinimumWidth(330)
         clipboard_labels = {
             "dont_modify": "Don't modify (restore clipboard after paste)",
             "copy_to_clipboard": "Leave transcript on clipboard",
         }
         for value in CLIPBOARD_HANDLING:
             self.clipboard_combo.addItem(clipboard_labels.get(value, value), value)
-        form.addRow("Clipboard", self.clipboard_combo)
+        _add_setting_row(paste_body, "Clipboard", self.clipboard_combo)
+        _add_divider(paste_body)
 
         self.trailing_space_check = QCheckBox("Append a trailing space")
-        form.addRow("", self.trailing_space_check)
+        _add_checkbox_row(paste_body, self.trailing_space_check)
+        _add_divider(paste_body)
 
         self.auto_submit_check = QCheckBox("Auto-submit after pasting")
-        form.addRow("", self.auto_submit_check)
+        _add_checkbox_row(paste_body, self.auto_submit_check)
+        _add_divider(paste_body)
 
         self.auto_submit_key_combo = QComboBox()
+        self.auto_submit_key_combo.setMinimumWidth(240)
         key_labels = {"enter": "Enter", "ctrl_enter": "Ctrl+Enter", "cmd_enter": "Super/Command+Enter"}
         for value in AUTO_SUBMIT_KEYS:
             self.auto_submit_key_combo.addItem(key_labels.get(value, value), value)
-        form.addRow("Auto-submit key", self.auto_submit_key_combo)
+        _add_setting_row(paste_body, "Auto-submit key", self.auto_submit_key_combo)
+        _add_divider(paste_body)
 
         script_row = QHBoxLayout()
+        script_row.setSpacing(8)
         self.script_edit = QLineEdit()
         self.script_edit.setPlaceholderText("Path to executable script (receives transcript as $1)")
         self.script_browse_btn = QPushButton("Browse…")
         script_row.addWidget(self.script_edit, 1)
         script_row.addWidget(self.script_browse_btn)
-        form.addRow("External script", script_row)
+        _add_setting_row(paste_body, "External script", script_row, expand=True)
 
-        layout.addWidget(group)
+        layout.addWidget(paste_section)
 
-        app_group = QGroupBox("Application")
-        app_form = QFormLayout(app_group)
+        app_section, app_body = _settings_section("APPLICATION")
         self.start_hidden_check = QCheckBox("Start hidden in the system tray")
         self.start_hidden_check.setToolTip("Applies on the next launch")
         self.show_tray_check = QCheckBox("Show the system tray icon")
@@ -466,14 +624,14 @@ class PasteTab(QWidget):
         self.autostart_check.setToolTip(
             "Creates or removes ~/.config/autostart/tinytype.desktop (XDG autostart)"
         )
-        app_form.addRow("", self.start_hidden_check)
-        app_form.addRow("", self.show_tray_check)
-        app_form.addRow("", self.autostart_check)
-        layout.addWidget(app_group)
+        _add_checkbox_row(app_body, self.start_hidden_check)
+        _add_divider(app_body)
+        _add_checkbox_row(app_body, self.show_tray_check)
+        _add_divider(app_body)
+        _add_checkbox_row(app_body, self.autostart_check)
+        layout.addWidget(app_section)
 
-        self.session_note = QLabel()
-        self.session_note.setWordWrap(True)
-        self.session_note.setStyleSheet("color: palette(mid);")
+        self.session_note = _muted_label()
         layout.addWidget(self.session_note)
         layout.addStretch(1)
 
@@ -660,9 +818,9 @@ class ShortcutTab(QWidget):
         self.controller = controller
         self.window = window
         self._loading = False
-        layout = QVBoxLayout(self)
+        layout = _page_layout(self)
 
-        intro = QLabel(
+        intro = _muted_label(
             "<b>TinyType registers the global shortcut itself</b> using X11/XWayland "
             "(the same XGrabKey mechanism Handy's Tauri shortcut uses under KDE Wayland), "
             "so you do not need to add a shortcut in desktop settings. The default is "
@@ -674,14 +832,15 @@ class ShortcutTab(QWidget):
         intro.setTextFormat(Qt.TextFormat.RichText)
         layout.addWidget(intro)
 
-        group = QGroupBox("Global shortcut")
-        form = QFormLayout(group)
+        shortcut_section, shortcut_body = _settings_section("GLOBAL SHORTCUT")
 
         self.status_label = QLabel("Global shortcut not started.")
         self.status_label.setWordWrap(True)
-        form.addRow("Status", self.status_label)
+        _add_setting_row(shortcut_body, "Status", self.status_label, expand=True)
+        _add_divider(shortcut_body)
 
         binding_row = QHBoxLayout()
+        binding_row.setSpacing(8)
         self.binding_edit = QLineEdit()
         self.binding_edit.setPlaceholderText("ctrl+alt+space")
         self.binding_edit.setToolTip(
@@ -696,15 +855,21 @@ class ShortcutTab(QWidget):
         binding_row.addWidget(self.binding_edit, 1)
         binding_row.addWidget(self.apply_btn)
         binding_row.addWidget(self.reset_btn)
-        form.addRow("Shortcut", binding_row)
+        _add_setting_row(shortcut_body, "Shortcut", binding_row, expand=True)
 
         self.binding_error = QLabel("")
         self.binding_error.setWordWrap(True)
-        self.binding_error.setStyleSheet("color: #dc2626;")
+        self.binding_error.setProperty("error", True)
         self.binding_error.hide()
-        form.addRow("", self.binding_error)
+        error_holder = QWidget()
+        error_layout = QVBoxLayout(error_holder)
+        error_layout.setContentsMargins(16, 0, 16, 10)
+        error_layout.addWidget(self.binding_error)
+        shortcut_body.addWidget(error_holder)
+        _add_divider(shortcut_body)
 
         self.activation_combo = QComboBox()
+        self.activation_combo.setMinimumWidth(360)
         activation_labels = {
             "push_to_talk": "Push-to-talk — hold to record, release to stop",
             "hold_or_toggle": "Hold or toggle — hold to record, or tap to keep recording",
@@ -712,68 +877,74 @@ class ShortcutTab(QWidget):
         }
         for value in SHORTCUT_ACTIVATIONS:
             self.activation_combo.addItem(activation_labels.get(value, value), value)
-        form.addRow("Activation", self.activation_combo)
+        _add_setting_row(shortcut_body, "Activation", self.activation_combo)
+        _add_divider(shortcut_body)
 
         self.hold_threshold_spin = QSpinBox()
         self.hold_threshold_spin.setRange(100, 2000)
         self.hold_threshold_spin.setSingleStep(50)
         self.hold_threshold_spin.setSuffix(" ms")
+        self.hold_threshold_spin.setMinimumWidth(140)
         self.hold_threshold_spin.setToolTip(
             "Hold-or-toggle: how long the shortcut must be held to count as a hold"
         )
-        form.addRow("Hold threshold", self.hold_threshold_spin)
-        self.hold_help = QLabel("")
-        self.hold_help.setWordWrap(True)
-        self.hold_help.setStyleSheet("color: palette(mid);")
-        form.addRow("", self.hold_help)
-        layout.addWidget(group)
+        self.hold_help = _muted_label()
+        _add_setting_row(
+            shortcut_body, "Hold threshold", self.hold_threshold_spin, description=self.hold_help
+        )
+        layout.addWidget(shortcut_section)
 
-        fallback_note = QLabel(
+        fallback_note = _muted_label(
             "<b>Fallback: desktop-environment commands.</b> Use these if the built-in "
             "global shortcut is unavailable (for example on pure Wayland without "
             "XWayland) or if you prefer the desktop to own the key."
         )
-        fallback_note.setWordWrap(True)
         fallback_note.setTextFormat(Qt.TextFormat.RichText)
         layout.addWidget(fallback_note)
 
-        fallback_form = QFormLayout()
+        fallback_section, fallback_body = _settings_section("FALLBACK COMMANDS")
         self.toggle_edit = QLineEdit()
         self.toggle_edit.setReadOnly(True)
         self.toggle_copy_btn = QPushButton("Copy")
         row = QHBoxLayout()
+        row.setSpacing(8)
         row.addWidget(self.toggle_edit, 1)
         row.addWidget(self.toggle_copy_btn)
-        fallback_form.addRow("Toggle recording", row)
+        _add_setting_row(fallback_body, "Toggle recording", row, expand=True)
         self.toggle_copy_btn.clicked.connect(
             lambda: _copy_to_clipboard(self.toggle_copy_btn, self.toggle_edit.text())
         )
+        _add_divider(fallback_body)
 
         self.cancel_edit = QLineEdit()
         self.cancel_edit.setReadOnly(True)
         self.cancel_copy_btn = QPushButton("Copy")
         row = QHBoxLayout()
+        row.setSpacing(8)
         row.addWidget(self.cancel_edit, 1)
         row.addWidget(self.cancel_copy_btn)
-        fallback_form.addRow("Cancel", row)
+        _add_setting_row(fallback_body, "Cancel", row, expand=True)
         self.cancel_copy_btn.clicked.connect(
             lambda: _copy_to_clipboard(self.cancel_copy_btn, self.cancel_edit.text())
         )
+        _add_divider(fallback_body)
 
         self.signal_edit = QLineEdit()
         self.signal_edit.setReadOnly(True)
         self.signal_copy_btn = QPushButton("Copy")
         row = QHBoxLayout()
+        row.setSpacing(8)
         row.addWidget(self.signal_edit, 1)
         row.addWidget(self.signal_copy_btn)
-        fallback_form.addRow("Or send SIGUSR2", row)
+        _add_setting_row(fallback_body, "Or send SIGUSR2", row, expand=True)
         self.signal_copy_btn.clicked.connect(
             lambda: _copy_to_clipboard(self.signal_copy_btn, self.signal_edit.text())
         )
-        layout.addLayout(fallback_form)
+        layout.addWidget(fallback_section)
 
         self.instructions = QTextBrowser()
         self.instructions.setOpenExternalLinks(False)
+        self.instructions.setMinimumHeight(180)
         layout.addWidget(self.instructions, 1)
 
         self.activation_combo.currentIndexChanged.connect(self._on_activation_changed)
@@ -810,11 +981,11 @@ class ShortcutTab(QWidget):
     def _on_shortcut_status(self, message: str, active: bool) -> None:
         if not message:
             self.status_label.setText("Global shortcut not started.")
-            self.status_label.setStyleSheet("color: palette(mid);")
+            self.status_label.setStyleSheet("color: #a9a7a5;")
             return
         self.status_label.setText(message)
         self.status_label.setStyleSheet(
-            "color: #16a34a; font-weight: 600;" if active else "color: #dc2626; font-weight: 600;"
+            "color: #86c9a4; font-weight: 600;" if active else "color: #f87171; font-weight: 600;"
         )
 
     def _apply_binding(self) -> None:
@@ -853,6 +1024,8 @@ class ShortcutTab(QWidget):
         self.toggle_edit.setText(toggle_cmd)
         self.cancel_edit.setText(cancel_cmd)
         self.signal_edit.setText(signal_cmd)
+        for edit in (self.toggle_edit, self.cancel_edit, self.signal_edit):
+            edit.setCursorPosition(0)
         self.load_settings()
         self.instructions.setHtml(
             f"""
@@ -915,26 +1088,24 @@ class HistoryTab(QWidget):
         super().__init__()
         self.controller = controller
         self.window = window
-        layout = QVBoxLayout(self)
+        layout = _page_layout(self)
         self._loading = False
 
-        intro = QLabel(
+        intro = _muted_label(
             "Recent transcripts are kept here so nothing is lost if a paste fails or the "
             "clipboard is overwritten. Double-click a row to copy its text."
         )
-        intro.setWordWrap(True)
         layout.addWidget(intro)
 
-        limit_row = QHBoxLayout()
-        limit_row.addWidget(QLabel("Keep last"))
+        history_section, history_body = _settings_section("HISTORY")
         self.limit_spin = QSpinBox()
         self.limit_spin.setRange(1, 100)
         self.limit_spin.setSuffix(" transcripts")
+        self.limit_spin.setMinimumWidth(180)
         self.limit_spin.setToolTip("How many history entries to keep (Handy default: 5)")
         self.limit_spin.setValue(int(self.controller.settings.get("history_limit") or 5))
-        limit_row.addWidget(self.limit_spin)
-        limit_row.addStretch(1)
-        layout.addLayout(limit_row)
+        _add_setting_row(history_body, "Keep last", self.limit_spin)
+        layout.addWidget(history_section)
         self.limit_spin.valueChanged.connect(self._on_limit_changed)
 
         self.table = QTableWidget(0, 4)
@@ -948,6 +1119,7 @@ class HistoryTab(QWidget):
         self.table.horizontalHeader().setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
         self.table.horizontalHeader().setSectionResizeMode(3, QHeaderView.ResizeMode.Stretch)
         self.table.cellDoubleClicked.connect(self._on_double_clicked)
+        _tune_table(self.table)
         layout.addWidget(self.table, 1)
 
         buttons = QHBoxLayout()
@@ -1046,7 +1218,7 @@ class DiagnosticsTab(QWidget):
         super().__init__()
         self.controller = controller
         self.window = window
-        layout = QVBoxLayout(self)
+        layout = _page_layout(self)
 
         self.view = QTextBrowser()
         self.view.setFont(QFontDatabase.systemFont(QFontDatabase.SystemFont.FixedFont))
@@ -1202,36 +1374,37 @@ class DiagnosticsTab(QWidget):
 class MainWindow(QMainWindow):
     def __init__(self, controller: Controller, tray_available: bool = False):
         super().__init__()
+        apply_theme(QApplication.instance())
         self.controller = controller
         self._tray_available = tray_available
         self._last_state = IDLE
 
         self.setWindowTitle("TinyType")
-        self.resize(940, 760)
-        self.setMinimumSize(760, 620)
+        self.resize(1060, 780)
+        self.setMinimumSize(880, 640)
 
         central = QWidget()
+        central.setObjectName("appRoot")
         self.setCentralWidget(central)
         root = QVBoxLayout(central)
-        root.setContentsMargins(16, 12, 16, 14)
-        root.setSpacing(10)
+        root.setContentsMargins(0, 0, 0, 0)
+        root.setSpacing(0)
 
-        # The status, recording controls and last transcript live on the Model
-        # page, leaving the tab bar at the top so all other pages get the full
-        # window height.
+        # Handy-style left navigation rail; the Model page still owns the
+        # status/recording controls and last transcript at its top.
         self.status_panel = self._build_status_panel()
 
-        self.tabs = QTabWidget()
+        self.tabs = SidebarNav()
         self.model_tab = ModelTab(controller, self)
         self.paste_tab = PasteTab(controller, self)
         self.shortcut_tab = ShortcutTab(controller, self)
         self.history_tab = HistoryTab(controller, self)
         self.diagnostics_tab = DiagnosticsTab(controller, self)
-        self.tabs.addTab(self.model_tab, "Model")
-        self.tabs.addTab(self.paste_tab, "Paste && Input")
-        self.tabs.addTab(self.shortcut_tab, "Shortcut")
-        self.tabs.addTab(self.history_tab, "History")
-        self.tabs.addTab(self.diagnostics_tab, "Diagnostics")
+        self.tabs.addPage(self.model_tab, "Model", "model")
+        self.tabs.addPage(self.paste_tab, "Paste && Input", "paste")
+        self.tabs.addPage(self.shortcut_tab, "Shortcut", "shortcut")
+        self.tabs.addPage(self.history_tab, "History", "history")
+        self.tabs.addPage(self.diagnostics_tab, "Diagnostics", "diagnostics")
         self.tabs.currentChanged.connect(self._on_tab_changed)
         self.model_tab.layout().insertWidget(0, self.status_panel)
         root.addWidget(self.tabs, 1)
@@ -1250,24 +1423,26 @@ class MainWindow(QMainWindow):
         panel = QWidget()
         layout = QVBoxLayout(panel)
         layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(10)
+        layout.setSpacing(12)
 
         # Header
         header = QHBoxLayout()
         left = QVBoxLayout()
+        left.setSpacing(2)
         title = QLabel("TinyType")
-        title.setStyleSheet("font-size: 20px; font-weight: 700;")
+        title.setObjectName("heroTitle")
         self.status_label = QLabel(controller.status)
+        self.status_label.setObjectName("heroStatus")
         self.status_label.setWordWrap(True)
         self.status_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-        self.status_label.setStyleSheet("font-size: 13px;")
         left.addWidget(title)
         left.addWidget(self.status_label)
         header.addLayout(left, 1)
 
         self.toggle_btn = QPushButton("Start Recording")
+        self.toggle_btn.setObjectName("recordButton")
+        self.toggle_btn.setProperty("variant", "primary")
         self.toggle_btn.setMinimumWidth(190)
-        self.toggle_btn.setStyleSheet("font-size: 15px; font-weight: 600; padding: 10px 18px;")
         self.toggle_btn.clicked.connect(controller.toggle)
         self.cancel_btn = QPushButton("Cancel")
         self.cancel_btn.setMinimumWidth(90)
@@ -1293,32 +1468,28 @@ class MainWindow(QMainWindow):
         layout.addWidget(self.recording_row)
         self.recording_row.setVisible(False)
 
-        hint = QLabel(
+        hint = _muted_label(
             "Use the global shortcut (default Ctrl+Alt+Space; see the Shortcut tab) or the "
             "buttons above. The transcript is pasted into the focused app when recording stops."
         )
-        hint.setWordWrap(True)
-        hint.setStyleSheet("color: palette(mid);")
         layout.addWidget(hint)
 
-        # Last transcript
-        transcript_group = QGroupBox("Last transcript")
-        t_layout = QVBoxLayout(transcript_group)
+        # Last transcript (no nested border: the card itself is the container)
+        transcript_title = _section_title("LAST TRANSCRIPT")
+        layout.addWidget(transcript_title)
         self.transcript_edit = QPlainTextEdit()
         self.transcript_edit.setReadOnly(True)
         self.transcript_edit.setPlaceholderText("Your latest transcript will appear here.")
         self.transcript_edit.setMaximumHeight(110)
-        t_layout.addWidget(self.transcript_edit)
+        layout.addWidget(self.transcript_edit)
         t_row = QHBoxLayout()
         self.copy_transcript_btn = QPushButton("Copy transcript")
         self.copy_transcript_btn.clicked.connect(self._copy_transcript)
         self.copy_transcript_btn.setEnabled(False)
-        self.paste_label = QLabel("")
-        self.paste_label.setWordWrap(True)
+        self.paste_label = _muted_label("")
         t_row.addWidget(self.copy_transcript_btn)
         t_row.addWidget(self.paste_label, 1)
-        t_layout.addLayout(t_row)
-        layout.addWidget(transcript_group)
+        layout.addLayout(t_row)
         return panel
 
     # ---------------------------------------------------------------- slots
@@ -1331,11 +1502,10 @@ class MainWindow(QMainWindow):
         self.cancel_btn.setEnabled(state != IDLE)
         if state == RECORDING:
             self.toggle_btn.setStyleSheet(
-                "font-size: 15px; font-weight: 600; padding: 10px 18px; "
-                "background-color: #dc2626; color: white;"
+                "background-color: #dc2626; border-color: #dc2626; color: white;"
             )
         else:
-            self.toggle_btn.setStyleSheet("font-size: 15px; font-weight: 600; padding: 10px 18px;")
+            self.toggle_btn.setStyleSheet("")
         self.recording_row.setVisible(state == RECORDING)
         if state != RECORDING:
             self.level_bar.setValue(0)

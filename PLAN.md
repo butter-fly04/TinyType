@@ -109,6 +109,17 @@ macOS/Windows only. See "Tooling notes" below.
       wl-clipboard), and the Qt/X11 backend sets `x-kde-passwordManagerHint=secret` on a
       `QMimeData`. Restoring the saved clipboard and explicit `copy_to_clipboard` remain
       normal non-sensitive writes. Tests cover the flag, fallback, and Qt MIME hint.
+- [x] **M16 Handy-style UI restyle (experiment branch `experiment/handy-ui-style`, `main`
+      untouched at M15)** — added `tinytype/ui/theme.py` (Handy warm dark palette, Fusion
+      style, QSS) and `tinytype/ui/sidebar.py` (178 px left rail with painted icons and a
+      centred scrollable page column exposing a `QTabWidget`-like API). Main window and
+      download dialog use Handy's `SettingsGroup` layout: uppercase section heading outside
+      one bordered rounded card per section, hairline dividers between title-left/control-right
+      rows, no per-setting borders and no nested boxes for status/Last transcript. Violet
+      accent (`#b18cff` / `#7c5cc4`) replaces the desktop's teal accent and Handy's pink for
+      active navigation, primary buttons, checkboxes, focus, progress and selection. All
+      original tabs, controls, labels and information are retained; downloads stay in the
+      `DownloadModelsDialog` and no features were added.
 
 ## Tooling notes / known gaps (updated as we go)
 
@@ -171,5 +182,16 @@ macOS/Windows only. See "Tooling notes" below.
   did not appear in `~/.local/share/klipper/history3.sqlite` after 1.1 s, and the saved
   original clipboard restored intact. Explicit Copy buttons and `copy_to_clipboard` paste
   handling still leave normal clipboard entries.
+- **M16 verification**: full offscreen suite passes with the Handy layout (sidebar
+  navigation, original controls retained, download dialog themed without behaviour changes);
+  theme/layout regression test checks the violet accent differs from the desktop teal and
+  Handy pink and that settings use section-level `settingsGroup` cards rather than
+  per-setting boxes or `QGroupBox`es.
 - Not implemented (deliberately, v1): live streaming preview/overlay, sound feedback, LLM
-  post-processing, app updater, deleting downloaded models from the UI.
+  post-processing, app updater, deleting downloaded models from the UI. Handy features not
+  ported: inline model browser/downloads on the main page and model accuracy/benchmark
+  ratings, onboarding flow, microphone/input and output device selectors, channel selector,
+  audio feedback/volume controls, live transcript overlay, LLM post-processing, update
+  checker, UI model deletion/import from Handy's model directory, recording retention and
+  history playback/transcribe-files UI, experimental settings, UI language selection and
+  translation, tray "Check for Updates", and Handy's exact shortcut defaults (`ctrl+space`).
