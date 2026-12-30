@@ -11,6 +11,8 @@ controls and text contrast.
 
 from __future__ import annotations
 
+from pathlib import Path
+
 from PySide6.QtGui import QColor, QPalette
 from PySide6.QtWidgets import QApplication
 
@@ -44,6 +46,11 @@ MOSS = "#86c9a4"
 WARNING = "#fbbf24"
 ERROR = "#f87171"
 ERROR_WASH = "#493533"
+
+_ASSETS = Path(__file__).resolve().parents[1] / "assets"
+_CHECK_ICON = (_ASSETS / "check.svg").as_posix()
+_CHEVRON_DOWN = (_ASSETS / "chevron-down.svg").as_posix()
+_CHEVRON_UP = (_ASSETS / "chevron-up.svg").as_posix()
 
 
 def _palette() -> QPalette:
@@ -291,8 +298,9 @@ QComboBox::drop-down {{
     background: transparent;
 }}
 QComboBox::down-arrow {{
-    width: 10px;
-    height: 10px;
+    image: url("{_CHEVRON_DOWN}");
+    width: 12px;
+    height: 12px;
 }}
 QComboBox QAbstractItemView {{
     background-color: {BG};
@@ -330,12 +338,14 @@ QSpinBox::up-button:hover, QSpinBox::down-button:hover {{
     background-color: {WASH_HOVER};
 }}
 QSpinBox::up-arrow {{
-    width: 8px;
-    height: 8px;
+    image: url("{_CHEVRON_UP}");
+    width: 9px;
+    height: 9px;
 }}
 QSpinBox::down-arrow {{
-    width: 8px;
-    height: 8px;
+    image: url("{_CHEVRON_DOWN}");
+    width: 9px;
+    height: 9px;
 }}
 
 /* ---- Check boxes ------------------------------------------------------- */
@@ -357,6 +367,7 @@ QCheckBox::indicator:hover {{
 QCheckBox::indicator:checked {{
     background-color: {ACCENT_STRONG};
     border-color: {ACCENT_STRONG};
+    image: url("{_CHECK_ICON}");
 }}
 QCheckBox::indicator:disabled {{
     background-color: {DISABLED_BG};

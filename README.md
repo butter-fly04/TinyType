@@ -79,9 +79,10 @@ container. It uses `quick-sharun` and installs the application into `/usr`
 before deployment. The bundle includes Python, PySide6/Qt (Core, Gui, Widgets
 and DBus), TinyASR, Sherpa ONNX, NumPy, PyAV with its FFmpeg libraries (`ffmpeg-mini`,
 so no `ffmpeg` CLI is required), and helper tools (`arecord`, `wl-copy`,
-`wl-paste`, `kwtype`). Unused Qt bindings, Python packages, type stubs, tests
-and SVG assets are trimmed to keep the AppImage small; icons are painted in
-code and the accent is the fixed teal `#00d3b8`.
+`wl-paste`, `kwtype`). Unused Qt bindings, Python packages, tests and type stubs
+are trimmed to keep the AppImage small; app/tray/navigation icons are painted
+in code, with three tiny SVG checkbox/chevron assets, and the accent is the
+fixed teal `#00d3b8`.
 
 `tinyasr==0.2.0` currently ships only an x86_64 wheel, so the workflow builds
 an x86_64 AppImage. Pushing a change to `main` or running the workflow

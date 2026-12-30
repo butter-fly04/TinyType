@@ -229,7 +229,7 @@ KDE Wayland without dotool/ydotool/wtype. Direct typing still uses the external 
       Trims unused Python packages, Qt bindings, type stubs, tests and stdlib pieces to keep
       the AppImage small; no SELinux relabeling or `:z`/`:Z` mounts. Replaced the `ffmpeg` CLI
       decoder with PyAV (`tinytype.recognizer.load_audio`), updated diagnostics to report the
-      PyAV decoder, removed the QSS SVG checkbox/chevron assets (icons painted in code; accent
-      fixed to teal `#00d3b8`), updated smoke test/docs, and added workflow artifact/release
+      PyAV decoder, kept the small QSS checkbox/chevron SVG assets (app/tray/nav icons painted
+      in code; accent fixed to teal `#00d3b8`), updated smoke test/docs, and added workflow artifact/release
       publishing. AppImage smoke-tested with TinyASR and Sherpa transcription, helper tools,
       offscreen GUI startup and extract-and-run fallback.

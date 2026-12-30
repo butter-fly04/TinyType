@@ -121,15 +121,15 @@ def test_anylinux_workflow_uses_pkgforge_container_without_selinux_relabeling():
         assert relabel not in workflow
 
 
-def test_audio_decoder_is_pyav_and_no_qss_svg_assets_remain():
+def test_audio_decoder_is_pyav_and_qss_icons_are_present():
     recognizer = (ROOT / "tinytype/recognizer.py").read_text()
     assert "import av" in recognizer
     assert "load_audio_ffmpeg" not in recognizer
     assert "subprocess" not in recognizer
     theme = (ROOT / "tinytype/ui/theme.py").read_text()
-    assert ".svg" not in theme
-    assert "image: url" not in theme
+    assert "image: url" in theme
     for name in ("check.svg", "chevron-down.svg", "chevron-up.svg"):
-        assert not (ROOT / "tinytype/assets" / name).exists()
+        assert (ROOT / "tinytype/assets" / name).is_file(), name
+        assert name in theme
     assert (ROOT / "tinytype/assets/tinytype.svg").is_file()
     assert (ROOT / "tinytype/assets/silero_vad.onnx").is_file()
