@@ -1,4 +1,5 @@
 import json
+import shlex
 import sys
 from pathlib import Path
 
@@ -6,11 +7,13 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from tinytype import config as config_module
 from tinytype.config import (
     Settings,
     autostart_path,
     default_scan_dir,
     default_settings,
+    launch_command_prefix,
     models_dir,
     set_autostart,
 )
@@ -129,6 +132,44 @@ def test_autostart_file_toggle(tmp_path, monkeypatch):
     set_autostart(False)
     assert not path.exists()
     set_autostart(False)  # idempotent
+
+
+def test_launch_command_prefix_prefers_appimage(monkeypatch):
+    monkeypatch.setenv("APPIMAGE", "/tmp/My Apps/TinyType.AppImage")
+    monkeypatch.setattr(config_module.shutil, "which", lambda name: "/usr/bin/tinytype")
+    assert launch_command_prefix() == shlex.quote("/tmp/My Apps/TinyType.AppImage")
+
+
+def test_launch_command_prefix_installed_command(monkeypatch):
+    monkeypatch.delenv("APPIMAGE", raising=False)
+    monkeypatch.setattr(config_module.shutil, "which", lambda name: "/usr/bin/tinytype")
+    assert launch_command_prefix() == shlex.quote("/usr/bin/tinytype")
+
+
+def test_launch_command_prefix_falls_back_to_run_sh(monkeypatch):
+    monkeypatch.delenv("APPIMAGE", raising=False)
+    monkeypatch.setattr(config_module.shutil, "which", lambda name: None)
+    root = Path(config_module.__file__).resolve().parents[1]
+    assert launch_command_prefix() == shlex.quote(str(root / "run.sh"))
+
+
+def test_launch_command_prefix_python_fallback(monkeypatch, tmp_path):
+    monkeypatch.delenv("APPIMAGE", raising=False)
+    monkeypatch.setattr(config_module.shutil, "which", lambda name: None)
+    fake_config = tmp_path / "pkg" / "config.py"
+    fake_config.parent.mkdir()
+    monkeypatch.setattr(config_module, "__file__", str(fake_config))
+    assert launch_command_prefix() == shlex.join([sys.executable, "-m", "tinytype"])
+
+
+def test_appimage_autostart_uses_appimage_and_stable_icon(tmp_path, monkeypatch):
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+    monkeypatch.setenv("APPIMAGE", "/tmp/My Apps/TinyType.AppImage")
+    path = set_autostart(True)
+    text = path.read_text()
+    assert f"Exec={shlex.quote('/tmp/My Apps/TinyType.AppImage')}" in text
+    assert "Icon=tinytype" in text
+    assert "/tmp/My Apps/TinyType.AppImage/tinytype.svg" not in text
 
 
 def test_paste_settings_keys(tmp_path):

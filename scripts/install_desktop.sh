@@ -16,6 +16,11 @@ ICON_SOURCE="$ROOT/tinytype/assets/tinytype.svg"
 mkdir -p "$APPS_DIR" "$ICONS_DIR" "$HOME/.local/bin"
 install -m 0644 "$ICON_SOURCE" "$ICONS_DIR/tinytype.svg"
 
+LAUNCHER="$HOME/.local/bin/tinytype"
+if [ -L "$LAUNCHER" ] || [ ! -e "$LAUNCHER" ]; then
+    ln -sfn "$ROOT/run.sh" "$LAUNCHER"
+fi
+
 cat >"$DESKTOP_FILE" <<EOF
 [Desktop Entry]
 Type=Application
@@ -23,20 +28,16 @@ Version=1.0
 Name=TinyType
 GenericName=Voice Typing
 Comment=Offline voice typing with TinyASR and Sherpa ONNX
-Exec=$ROOT/run.sh
+Exec=$LAUNCHER
 Icon=tinytype
 Terminal=false
-Categories=AudioVideo;Audio;Accessibility;
+Categories=AudioVideo;Audio;Accessibility;Utility;
 Keywords=voice;dictation;speech;transcription;asr;tinyasr;
 StartupNotify=true
 StartupWMClass=tinytype
 SingleMainWindow=true
 EOF
 chmod 0644 "$DESKTOP_FILE"
-
-if [ ! -e "$HOME/.local/bin/tinytype" ]; then
-    ln -s "$ROOT/run.sh" "$HOME/.local/bin/tinytype"
-fi
 
 DESKTOP_DIR="${XDG_DESKTOP_DIR:-$HOME/Desktop}"
 if [ -d "$DESKTOP_DIR" ]; then

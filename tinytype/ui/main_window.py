@@ -6,7 +6,6 @@ import logging
 import os
 import platform
 import queue
-import shlex
 import shutil
 import sys
 import threading
@@ -51,6 +50,7 @@ from ..config import (
     SHORTCUT_ACTIVATIONS,
     TYPING_TOOLS,
     VERSION,
+    launch_command_prefix,
     models_dir,
     set_autostart,
 )
@@ -102,14 +102,7 @@ _METHOD_HELP = {
 
 def shortcut_command_prefix() -> str:
     """Best command prefix for desktop shortcut definitions."""
-    root = Path(__file__).resolve().parents[2]
-    run_sh = root / "run.sh"
-    if run_sh.is_file():
-        return shlex.quote(str(run_sh))
-    found = shutil.which("tinytype")
-    if found:
-        return shlex.quote(found)
-    return shlex.join([sys.executable, "-m", "tinytype"])
+    return launch_command_prefix()
 
 
 def _copy_to_clipboard(button: QPushButton, text: str) -> None:

@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>tinytype</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>GPL-3.0-or-later</project_license>
+  <name>TinyType</name>
+  <summary>Offline voice typing for Linux</summary>
+  <description>
+    <p>
+      TinyType is an offline voice typing application for Linux desktops. Press
+      a global shortcut, speak, and the transcript is pasted or typed into the
+      focused application. Speech recognition runs locally with TinyASR models
+      or Sherpa ONNX Zipformer and Whisper models.
+    </p>
+  </description>
+  <launchable type="desktop-id">tinytype.desktop</launchable>
+  <provides>
+    <binary>tinytype</binary>
+  </provides>
+  <categories>
+    <category>AudioVideo</category>
+    <category>Audio</category>
+    <category>Accessibility</category>
+    <category>Utility</category>
+  </categories>
+  <content_rating type="oars-1.1"/>
+</component>

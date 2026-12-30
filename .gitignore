@@ -8,3 +8,4 @@ dist/
 *.wav
 *.raw
 !tests/fixtures/*.wav
+packaging/.cache/

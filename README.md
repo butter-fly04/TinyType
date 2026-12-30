@@ -20,20 +20,30 @@ TinyType uses:
 
 ## Quick start
 
-The repository has a working virtualenv at `~/devel/python/venv` with PySide6,
-`tinyasr`, `sherpa_onnx`, `numpy`, etc. Launch TinyType with:
+TinyType requires Python 3.12+ (with its shared library, e.g. `python3-devel`
+on Fedora or `libpython3-dev` on Debian/Ubuntu). Install the runtime
+dependencies into a virtualenv:
 
 ```sh
-./run.sh                 # GUI (uses ~/devel/python/venv/bin/python if present)
+python3 -m venv .venv
+.venv/bin/pip install -e ".[sherpa]"
+```
+
+`tinyasr` pulls in PyAV/NumPy, and the `sherpa` extra adds Sherpa ONNX support
+for Zipformer and Whisper models. Launch TinyType with:
+
+```sh
+./run.sh                 # GUI (uses $TINYTYPE_PYTHON, .venv, venv, then python3)
 ./run.sh --list-models   # list discovered models
 ./run.sh --transcribe-file speech.wav --model bn.tzf.gz
 ./run.sh --toggle-transcription
 ```
 
-`run.sh` works from desktop shortcuts too: it resolves the repository directory
-and sets `PYTHONPATH` itself. Set `TINYTYPE_PYTHON=/path/to/python` to use a
-different interpreter. Alternatively install the package (`pip install -e .`)
-to get a `tinytype` console script.
+`run.sh` works from desktop shortcuts and from any working directory: it
+resolves the repository directory and sets `PYTHONPATH` itself. Set
+`TINYTYPE_PYTHON=/path/to/python` to use a different interpreter.
+Alternatively install the package (`pip install -e .`) to get a `tinytype`
+console script.
 
 To launch TinyType by double-clicking (application menu or desktop shortcut):
 
@@ -44,14 +54,14 @@ To launch TinyType by double-clicking (application menu or desktop shortcut):
 That installs `~/.local/share/applications/tinytype.desktop`, the icon, a
 `TinyType.desktop` desktop shortcut (when `~/Desktop` exists), and a
 `~/.local/bin/tinytype` symlink to `run.sh`. It does not relabel any files.
-Note that `~/.local/bin/kwtype` is not the GUI app: it is the headless KDE
-Wayland key-injection helper used by Direct typing.
+Use the AppImage section below for a self-contained bundle.
 
 By default models are scanned in `~/.local/share/tinytype/models`
 (`$XDG_DATA_HOME/tinytype/models`), where the **Download selected** button on
-the Model page saves downloaded models. Existing `scan_dirs` entries such as
-`~/devel/asr-models` keep working; change `scan_dirs` in settings or use
-**Import file… / Import folder…** on the Model tab. File and folder pickers
+the Model page saves downloaded models from
+[TelegramMessenger/TinyASR](https://huggingface.co/TelegramMessenger/TinyASR/tree/main/models).
+Existing `scan_dirs` entries keep working; change `scan_dirs` in settings or
+use **Import file… / Import folder…** on the Model tab. File and folder pickers
 use native XDG desktop portal dialogs when available. Importing does not copy
 or move model files.
 
@@ -61,6 +71,50 @@ Standard directories used:
 - Downloaded models: `~/.local/share/tinytype/models` (`$XDG_DATA_HOME`)
 - Recordings: `~/.local/share/tinytype/recordings` (kept only with `keep_recordings`)
 - Autostart entry: `~/.config/autostart/tinytype.desktop`
+
+## AppImage
+
+`packaging/build-appimage.sh` builds a self-contained, relocatable AppDir with
+PyInstaller (onedir, not onefile) and packages it with `appimagetool`. It
+bundles Python, PySide6/Qt, TinyASR, Sherpa ONNX, NumPy, PyAV and its FFmpeg
+libraries, plus optional helper tools found on the build host (`ffmpeg`,
+`arecord`, `wl-copy`, `wl-paste`, `kwtype`). Missing helpers are skipped and
+TinyType falls back to tools on the user's `PATH`.
+
+```sh
+# From the repository root:
+.venv/bin/pip install -e ".[sherpa,build]"
+PYTHON=.venv/bin/python SUFFIX=fedora packaging/build-appimage.sh
+
+# If appimagetool is already available elsewhere:
+APPIMAGETOOL=/path/to/appimagetool-x86_64.AppImage \
+    PYTHON=.venv/bin/python SUFFIX=fedora packaging/build-appimage.sh
+```
+
+Output is `dist/TinyType-<version>[-<suffix>]-x86_64.AppImage` with a matching
+`.sha256` file. If `appimagetool` is not supplied, the script downloads it once
+into `packaging/.cache/` and extracts it so FUSE is not required during the
+build. Set `BUNDLE_TOOLS=""` to skip helper tools.
+
+Run the AppImage directly (`./TinyType-...AppImage`); if FUSE is unavailable,
+use `./TinyType-...AppImage --appimage-extract-and-run`. Settings, models,
+recordings and autostart entries still live under the standard XDG directories,
+so they are shared with a source checkout. Desktop shortcuts and autostart
+entries created from inside the AppImage use the AppImage file path
+(`$APPIMAGE`) and a stable `Icon=tinytype`, never the temporary mount path.
+The build is Fedora-native when built on Fedora: it targets machines with a
+compatible glibc; build inside an older distro/container if you need an older
+glibc baseline. It never relabels files or uses SELinux `:z`/`:Z` mounts.
+
+After building, run the smoke test (headless transcription checks run when
+model/audio paths are supplied):
+
+```sh
+TINYTYPE_TEST_AUDIO=/path/to/speech.wav \
+TINYTYPE_TEST_TINYASR_MODEL=/path/to/model.tzf.gz \
+TINYTYPE_TEST_SHERPA_MODEL=/path/to/sherpa-model-dir \
+packaging/smoke-test.sh dist/TinyType-*.AppImage
+```
 
 ## Using TinyType
 
@@ -161,8 +215,9 @@ unavailable, the desktop environment can own the shortcut and run a command
 forwarded over the single-instance Unix socket
 (`$XDG_RUNTIME_DIR/tinytype/tinytype.sock`):
 
-- Toggle recording: `<path-to-TinyType>/run.sh --toggle-transcription`
-- Cancel: `<path-to-TinyType>/run.sh --cancel`
+- Toggle recording: `tinytype --toggle-transcription` (or
+  `/path/to/TinyType-*.AppImage --toggle-transcription`)
+- Cancel: `tinytype --cancel` (or `/path/to/TinyType-*.AppImage --cancel`)
 
 If TinyType is not running yet, `--toggle-transcription` starts it and begins
 recording. `--cancel` with nothing running does nothing. The process name is
@@ -177,8 +232,10 @@ GNOME Custom Shortcuts, plus copy buttons.
 TinyType mirrors Handy's `enigo` fallback with X11 XTest through `libX11` and
 `libXtst` (no extra Python packages). External tools are preferred when
 installed, as in Handy; otherwise XTest handles paste chords and auto-submit on
-X11/XWayland (including KDE Wayland). The Diagnostics tab shows what is
-available and which order will be used.
+X11/XWayland (including KDE Wayland). The AppImage includes copies of the
+helpers available on its build host, while a source checkout uses tools from
+`PATH` and `~/.local/bin`. The Diagnostics tab shows what is available and
+which order will be used.
 
 | Session | Clipboard paste (`shift_insert` / `ctrl_v` / `ctrl_shift_v`) and auto-submit | Direct typing |
 | --- | --- | --- |
@@ -201,12 +258,13 @@ Other tools:
 
 ### kwtype on KDE Wayland
 
-`kwtype` (https://github.com/Sporif/KWtype, MIT) was built locally from source
-using the Qt 6 development tools in the `localhost/lumaplay-build:fedora44`
-podman image and installed as `~/.local/bin/kwtype`. It is the preferred Direct
-typing tool on KDE Wayland. `scripts/build_kwtype.sh` reproduces the build on
-Fedora 44 (host needs `dnf download`, `rpm2cpio`, `cpio`, `curl`; no root
-required).
+`kwtype` (https://github.com/Sporif/KWtype, MIT) is the preferred Direct typing
+tool on KDE Wayland. Install it from your distribution if packaged, or build it
+with `scripts/build_kwtype.sh`. The script uses a Fedora container (`podman` or
+`docker`, default image `fedora:44`) to install the Qt 6 development packages
+and compile KWtype, then installs the binary to `~/.local/bin/kwtype` (or an
+explicit output path). It uses `--security-opt label=disable` rather than
+relabeling mounted files.
 
 If no paste tool is available, transcription still succeeds: the text appears
 in **Last transcript** and **History**, and the status/tray shows the error.
@@ -286,9 +344,16 @@ the port map against Handy and current limitations.
 ## Development and tests
 
 ```sh
-/home/peng-fed/devel/python/venv/bin/python -m pytest -q
+.venv/bin/python -m pytest -q
 ```
 
 The suite covers settings, the Handy paste/clipboard port, single-instance
 forwarding, model discovery, audio helpers, ASR engines, CLI, and offscreen Qt
 UI/state-machine tests. Qt tests run with `QT_QPA_PLATFORM=offscreen`.
+
+## License
+
+TinyType is free software: you can redistribute it and/or modify it under the
+terms of the GNU General Public License as published by the Free Software
+Foundation, either version 3 of the License, or (at your option) any later
+version. See [LICENSE](LICENSE) for the full text (GPL-3.0-or-later).

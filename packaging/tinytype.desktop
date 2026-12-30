@@ -1,0 +1,14 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=TinyType
+GenericName=Voice Typing
+Comment=Offline voice typing with TinyASR and Sherpa ONNX
+Exec=tinytype
+Icon=tinytype
+Terminal=false
+Categories=AudioVideo;Audio;Accessibility;Utility;
+Keywords=voice;dictation;speech;transcription;asr;tinyasr;
+StartupNotify=true
+StartupWMClass=tinytype
+SingleMainWindow=true

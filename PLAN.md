@@ -139,16 +139,12 @@ macOS/Windows only. See "Tooling notes" below.
 
 ## Tooling notes / known gaps (updated as we go)
 
-- **kwtype on KDE Wayland** — built locally from Sporif/KWtype source (MIT) using the Qt 6
-  development tools in the `localhost/lumaplay-build:fedora44` podman image, with
-  `kwayland-devel` headers downloaded from Fedora 44 and the host's
-  `/usr/lib64/libKWaylandClient.so.6` (kwayland 6.8.3) linked in. Installed at
-  `~/.local/bin/kwtype`; `kwtype --version` reports `KWtype 0.1.0`. Reproduce with
-  `scripts/build_kwtype.sh` (needs host `dnf download`, `rpm2cpio`, `cpio`, `curl`, podman).
-  The build container runs with `--security-opt label=disable` and plain `:ro`/`:rw` mounts, so
-  it does not relabel host files under SELinux. Only `--version`/`--help` and linkage were
-  checked; actual key injection was not exercised to avoid injecting keys into the user's
-  focused window.
+- **kwtype on KDE Wayland** — Sporif/KWtype (MIT) is the preferred KDE Wayland direct-typing
+  helper. `scripts/build_kwtype.sh` builds it in a Fedora container (`podman` or `docker`,
+  default `fedora:44`) and installs it to `~/.local/bin/kwtype`; no pre-built local image or
+  host download tools are required. The build container runs with
+  `--security-opt label=disable` and plain mounts, so it does not relabel host files under
+  SELinux.
 - **Desktop launcher**: `scripts/install_desktop.sh` installs
   `~/.local/share/applications/tinytype.desktop`, an SVG icon, a `~/Desktop/TinyType.desktop`
   shortcut and `~/.local/bin/tinytype`. The entry uses `Icon=tinytype` from the hicolor
@@ -220,3 +216,10 @@ macOS/Windows only. See "Tooling notes" below.
   checker, UI model deletion/import from Handy's model directory, recording retention and
   history playback/transcribe-files UI, experimental settings, UI language selection and
   translation, tray "Check for Updates", and Handy's exact shortcut defaults (`ctrl+space`).
+- **M17 portability, license and AppImage** — GPL-3.0-or-later license metadata and full
+  `LICENSE` added; launcher, desktop installer, model lookup and docs no longer hardcode a
+  user's virtualenv or model paths. `packaging/build-appimage.sh` builds a Fedora-native
+  onedir AppImage with PyInstaller + appimagetool, bundling Python, PySide6/Qt, TinyASR,
+  Sherpa ONNX, NumPy, PyAV and optional helper tools (`ffmpeg`, `arecord`, `wl-copy`,
+  `wl-paste`, `kwtype`) found on the build host. Icon/metadata generation, smoke test and
+  GitHub Actions recipe included. AppImage autostart uses `$APPIMAGE` and `Icon=tinytype`.

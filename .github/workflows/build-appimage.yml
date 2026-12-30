@@ -1,0 +1,55 @@
+name: Build AppImage
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: read
+
+jobs:
+  fedora-appimage:
+    runs-on: ubuntu-latest
+    container: fedora:44
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Install Fedora build and runtime packages
+        run: |
+          dnf install -y --setopt=install_weak_deps=False \
+            python3 python3-devel python3-pip \
+            git curl ca-certificates desktop-file-utils \
+            alsa-utils wl-clipboard ffmpeg-free \
+            libxkbcommon-x11 xcb-util-cursor mesa-libGL
+          dnf clean all
+
+      - name: Install Python project and PyInstaller
+        run: |
+          python3 -m venv .venv
+          .venv/bin/pip install --upgrade pip
+          .venv/bin/pip install -e ".[sherpa,build]"
+
+      - name: Build AppImage
+        env:
+          # Download appimagetool to the cache; no FUSE is needed in the container.
+          SUFFIX: fedora
+        run: PYTHON=.venv/bin/python packaging/build-appimage.sh
+
+      - name: Smoke test CLI
+        run: |
+          APPIMAGE_BIN="$(ls dist/TinyType-*-fedora-x86_64.AppImage | head -n1)"
+          "${APPIMAGE_BIN}" --appimage-extract-and-run --version
+          "${APPIMAGE_BIN}" --appimage-extract-and-run --list-models --json >/dev/null
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: TinyType-AppImage-fedora-x86_64
+          path: |
+            dist/*.AppImage
+            dist/*.sha256
+            dist/*.zsync
+          if-no-files-found: error

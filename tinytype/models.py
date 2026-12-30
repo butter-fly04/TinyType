@@ -1,7 +1,7 @@
 """Discovery and metadata for local ASR models.
 
 Models stay where they are on disk; TinyType only records path references.
-Supported layouts (same as Local-ASR):
+Supported layouts:
 
   * Sherpa ONNX Zipformer transducer directory:
         encoder*.onnx + decoder*.onnx + joiner*.onnx + tokens.txt
@@ -185,8 +185,6 @@ def find_vad(model_path: str | Path = "", extra_dirs: tuple[str | Path, ...] = (
         search_dirs.append(p if p.is_dir() else p.parent)
     search_dirs.extend(Path(d) for d in extra_dirs)
     search_dirs.append(ASSETS_DIR)
-    # Legacy Local-ASR work folder, in case the bundled asset is ever removed.
-    search_dirs.append(Path.home() / "devel" / "Local-ASR" / "tinyasr_work")
     for directory in search_dirs:
         for name in ("silero_vad.onnx", "silero_vad.onnx.gz"):
             candidate = directory / name

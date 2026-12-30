@@ -74,15 +74,37 @@ def autostart_path() -> Path:
     return Path(base) / "autostart" / "tinytype.desktop"
 
 
-def _autostart_command() -> str:
+def launch_command_prefix() -> str:
+    """Command prefix for launching TinyType from desktop entries/shortcuts.
+
+    Prefer the AppImage file itself, then an installed ``tinytype`` command,
+    then this checkout's ``run.sh``, and finally the current interpreter.
+    """
+    appimage = os.environ.get("APPIMAGE", "").strip()
+    if appimage:
+        return shlex.quote(appimage)
+    found = shutil.which("tinytype")
+    if found:
+        return shlex.quote(found)
     root = Path(__file__).resolve().parents[1]
     run_sh = root / "run.sh"
     if run_sh.is_file():
         return shlex.quote(str(run_sh))
-    found = shutil.which("tinytype")
-    if found:
-        return shlex.quote(found)
     return shlex.join([sys.executable, "-m", "tinytype"])
+
+
+def _autostart_command() -> str:
+    return launch_command_prefix()
+
+
+def _autostart_icon() -> str:
+    # An AppImage is mounted at a temporary path, so never persist an icon path
+    # inside the mount point in an autostart entry.
+    if os.environ.get("APPIMAGE", "").strip():
+        return "tinytype"
+    root = Path(__file__).resolve().parents[1]
+    icon = root / "tinytype" / "assets" / "tinytype.svg"
+    return str(icon) if icon.is_file() else "tinytype"
 
 
 def set_autostart(enabled: bool, *, exec_command: str | None = None) -> Path:
@@ -96,8 +118,7 @@ def set_autostart(enabled: bool, *, exec_command: str | None = None) -> Path:
         return path
     path.parent.mkdir(parents=True, exist_ok=True)
     command = exec_command or _autostart_command()
-    root = Path(__file__).resolve().parents[1]
-    icon = root / "tinytype" / "assets" / "tinytype.svg"
+    icon = _autostart_icon()
     content = (
         "[Desktop Entry]\n"
         "Type=Application\n"
@@ -105,7 +126,7 @@ def set_autostart(enabled: bool, *, exec_command: str | None = None) -> Path:
         "Name=TinyType\n"
         "Comment=Offline voice typing\n"
         f"Exec={command}\n"
-        f"Icon={icon if icon.is_file() else 'tinytype'}\n"
+        f"Icon={icon}\n"
         "Terminal=false\n"
         "X-GNOME-Autostart-enabled=true\n"
     )
