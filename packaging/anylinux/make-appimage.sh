@@ -111,10 +111,13 @@ find "$SITE_DEPLOYED" -type f \
 find "$SITE_DEPLOYED" -type d -name '__pycache__' -prune -exec rm -rf {} +
 find "$SITE_DEPLOYED/numpy" -type d -name tests -prune -exec rm -rf {} + 2>/dev/null || true
 rm -rf "$SITE_DEPLOYED/numpy/f2py" \
-       "$SITE_DEPLOYED/numpy/typing" \
-       "$SITE_DEPLOYED/numpy/_typing" \
        "$SITE_DEPLOYED/numpy/_pyinstaller" \
        "$SITE_DEPLOYED/sherpa_onnx/include"
+
+# NumPy imports numpy._typing at runtime (numpy.linalg), and numpy.typing is
+# tiny; keep both and only drop their type-checking tests/docs.
+rm -rf "$SITE_DEPLOYED/numpy/typing/tests" \
+       "$SITE_DEPLOYED/numpy/_typing/tests"
 
 # Trim Python stdlib parts not used by TinyType (quick-sharun already drops
 # idlelib, pydoc_data, Tools and turtledemo).
@@ -159,6 +162,7 @@ test -f "$SITE_DEPLOYED/sherpa_onnx/__init__.py"
 ls "$SITE_DEPLOYED"/sherpa_onnx/lib/libonnxruntime.so* >/dev/null
 ls "$SITE_DEPLOYED"/av/_core*.so >/dev/null
 test -f "$SITE_DEPLOYED/numpy/__init__.py"
+test -f "$SITE_DEPLOYED/numpy/_typing/__init__.py"
 test -f "$SITE_DEPLOYED/PySide6/QtCore.abi3.so"
 test -f "$SITE_DEPLOYED/PySide6/QtGui.abi3.so"
 test -f "$SITE_DEPLOYED/PySide6/QtWidgets.abi3.so"

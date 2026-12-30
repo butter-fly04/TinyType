@@ -78,6 +78,10 @@ def test_anylinux_appimage_recipe_bundles_python_qt_and_helpers():
         "quick-sharun --test",
     ):
         assert expected in script, expected
+    # NumPy imports numpy._typing at runtime, so it must not be trimmed.
+    assert 'numpy/_typing/__init__.py' in script
+    assert 'rm -rf "$SITE_DEPLOYED/numpy/f2py"' in script
+    assert '"$SITE_DEPLOYED/numpy/_typing"' not in script
     # Native FFmpeg libs come from ffmpeg-mini; no ffmpeg CLI is bundled.
     assert "/usr/bin/ffmpeg" not in script
     assert ":z" not in script and ":Z" not in script
