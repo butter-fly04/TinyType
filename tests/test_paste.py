@@ -145,7 +145,7 @@ def test_no_previous_clipboard_is_cleared_after_paste():
         result = P.paste("hello", make_settings(paste_method="ctrl_v"), clip)
     assert result.status == "pasted"
     assert ("restore", None) in events
-    # Shift+Insert with no saved PRIMARY clears PRIMARY on restore (Handy semantics).
+    # Shift+Insert with no saved PRIMARY clears PRIMARY on restore.
     events2 = []
     clip2 = FakeClipboard(None, None, events2)
     with mock.patch.object(P, "try_send_key_combo_linux", return_value="dotool"):

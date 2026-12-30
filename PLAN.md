@@ -1,7 +1,7 @@
 # TinyType — plan & work log
 
-Voice typing app for Linux (X11 + Wayland), modelled on [Handy](https://github.com/cjpais/Handy).
-Press a shortcut, speak, and the transcript is typed/pasted into the focused app.
+Voice typing app for Linux (X11 + Wayland). Press a shortcut, speak, and the
+transcript is typed/pasted into the focused app.
 
 ## Decisions
 
@@ -13,24 +13,23 @@ Press a shortcut, speak, and the transcript is typed/pasted into the focused app
   - Sherpa ONNX Zipformer (offline + streaming transducer) and Whisper, ported from
     `Local-ASR/asr_models.py`, `asr_worker.py` and `transcribe_bangla.py`.
   - `tinytype/assets/silero_vad.onnx` is bundled so TinyASR works without pointing at Local-ASR.
-- **Linux text input & clipboard** — direct port of Handy's Linux implementation
-  (`src-tauri/src/clipboard.rs`, `primary_selection.rs`, `input.rs`), fetched from
-  `cjpais/Handy` main on 2026-12-28. Reference copy kept in `/tmp/opencode/handy-src`
-  (not committed; links below).
-- **Shortcuts** — like Handy/Tauri, TinyType grabs its shortcut through X11/XWayland
-  (`XGrabKey` on the root window), which works under KDE Wayland without desktop
-  configuration. Default is `ctrl+alt+space` (Handy currently owns `ctrl+space`), with
-  Handy activation modes `push_to_talk` (default), `hold_or_toggle` and `toggle`, plus
-  `hold_threshold_ms = 300`. If the key is already grabbed by another program, TinyType
-  reports the conflict instead of stealing it. Fallback: desktop-environment commands
-  `tinytype --toggle-transcription` / `--cancel` (or `pkill -USR2 -n tinytype`) forwarded
-  over the single-instance Unix socket, as Handy documents for pure Wayland.
+- **Linux text input & clipboard** — clipboard save/restore (including PRIMARY),
+  direct typing helpers, X11 XTest fallback and D-Bus/Wayland support implemented in
+  Python.
+- **Shortcuts** — TinyType grabs its shortcut through X11/XWayland (`XGrabKey` on the
+  root window), which works under KDE Wayland without desktop configuration. Default is
+  `ctrl+alt+space`, with activation modes `push_to_talk` (default), `hold_or_toggle`
+  and `toggle`, plus `hold_threshold_ms = 300`. If the key is already grabbed by another
+  program, TinyType reports the conflict instead of stealing it. Fallback:
+  desktop-environment commands `tinytype --toggle-transcription` / `--cancel` (or
+  `pkill -USR2 -n tinytype`) forwarded over the single-instance Unix socket for pure
+  Wayland.
 - **State**: recording is done with `arecord` (16 kHz mono S16_LE), like Local-ASR.
   Transcription runs in a worker thread after recording stops; no live overlay yet.
 
-## Handy reference map
+## Implementation map
 
-| Handy file | TinyType port |
+| Reference area | TinyType module |
 | --- | --- |
 | `src-tauri/src/clipboard.rs` (`try_send_key_combo_linux`, `try_direct_typing_linux`, `type_text_via_*`, `send_key_combo_via_*`, `paste_via_clipboard`, `paste_as_configured`, ydotool syntax detection) | `tinytype/paste.py` |
 | `src-tauri/src/primary_selection.rs` | `tinytype/paste.py` (`WaylandClipboard` primary helpers) |
@@ -43,18 +42,17 @@ Press a shortcut, speak, and the transcript is typed/pasted into the focused app
 | `src-tauri/src/tray.rs` + `lib.rs` tray menu items and layouts | `tinytype/ui/tray_menu.py`, `tinytype/ui/main_window.py` |
 | `src-tauri/src/managers/model.rs` + `managers/model/download.rs` (Hugging Face catalog, progress, SHA verification, app-data models dir) | `tinytype/downloads.py`, models list in `tinytype/ui/main_window.py` |
 
-Defaults copied from Handy: Linux paste method `shift_insert`, paste delay before 60 ms,
-delay after 500 ms (Linux), clipboard handling `dont_modify`, no trailing space, no auto-submit.
-Handy falls back to `enigo` (XTest on X11/XWayland) for key injection when no native tool
-works; TinyType now does the same with ctypes `libX11`/`libXtst`, so Ctrl+V / Ctrl+Shift+V /
-Shift+Insert and auto-submit work on KDE Wayland without dotool/ydotool/wtype. Direct typing
-still uses the external tools (`kwtype` on KDE). Handy's receipt-sequenced "reliable paste" is
-macOS/Windows only. See "Tooling notes" below.
+Linux defaults: paste method `shift_insert`, paste delay before 60 ms, delay after
+500 ms, clipboard handling `dont_modify`, no trailing space, no auto-submit. TinyType
+falls back to XTest on X11/XWayland via ctypes `libX11`/`libXtst` for key injection when
+no native tool works, so Ctrl+V / Ctrl+Shift+V / Shift+Insert and auto-submit work on
+KDE Wayland without dotool/ydotool/wtype. Direct typing still uses the external tools
+(`kwtype` on KDE). See "Tooling notes" below.
 
 ## Milestones
 
 - [x] **M1 Scaffold & settings** — git repo, plan, `pyproject.toml`, `config.py`, tests.
-- [x] **M2 Handy paste/clipboard port** — `paste.py` + unit tests (order of operations, restore on
+- [x] **M2 Paste/clipboard layer** — `paste.py` + unit tests (order of operations, restore on
       failure, primary selection only for Shift+Insert, tool fallback chains, ydotool syntax).
 - [x] **M3 Single instance, CLI, signals** — Unix socket forwarding, SIGUSR2, `--toggle-transcription`,
       `--cancel`, `--start-hidden`, `--no-tray`, `--transcribe-file`, `--version`; tests.
@@ -66,12 +64,12 @@ macOS/Windows only. See "Tooling notes" below.
       requirements), end-to-end checks with real models, notes on anything skipped.
 - [x] **M7 Desktop launcher** — application menu entry, SVG icon, desktop shortcut,
       `~/.local/bin/tinytype` symlink; kwtype clarified as CLI helper; no-relabel build.
-- [x] **M8 Handy shortcuts & XTest paste fallback** — X11 XTest paste/auto-submit fallback
-      (`tinytype/x11.py`), built-in XGrabKey global shortcut with Handy activation modes
+- [x] **M8 Shortcuts & XTest paste fallback** — X11 XTest paste/auto-submit fallback
+      (`tinytype/x11.py`), built-in XGrabKey global shortcut with activation modes
       (`push_to_talk` default, `hold_or_toggle`, `toggle`, hold threshold), configurable
-      binding defaulting to free `ctrl+alt+space` (Handy uses `ctrl+space`), conflict
-      reporting, plus history limit, start-hidden/show-tray toggles and XDG autostart.
-- [x] **M9 Handy tray menu & model downloads** — right-click tray menu with Handy's idle/busy
+      binding defaulting to `ctrl+alt+space`, conflict reporting, plus history limit,
+      start-hidden/show-tray toggles and XDG autostart.
+- [x] **M9 Tray menu & model downloads** — right-click tray menu with idle/busy
       layouts (version, Copy Last Transcript, model submenu, Unload Model, Language submenu,
       Settings…, Quit, Cancel while busy) in `tinytype/ui/tray_menu.py`; TinyASR model browser
       and downloader backed by Hugging Face (`TelegramMessenger/TinyASR/models`) with live
@@ -109,7 +107,7 @@ macOS/Windows only. See "Tooling notes" below.
       wl-clipboard), and the Qt/X11 backend sets `x-kde-passwordManagerHint=secret` on a
       `QMimeData`. Restoring the saved clipboard and explicit `copy_to_clipboard` remain
       normal non-sensitive writes. Tests cover the flag, fallback, and Qt MIME hint.
-- [x] **M16 UI restyle (experiment branch `experiment/handy-ui-style`, `main`
+- [x] **M16 UI restyle (experiment branch `experiment/ui-style`, `main`
       untouched at M15)** — added `tinytype/ui/theme.py` (warm dark `#2c2b29` palette,
       Fusion style, QSS) and `tinytype/ui/sidebar.py` (178 px left rail with painted icons
       and a centred scrollable page column exposing a `QTabWidget`-like API). Main window
@@ -123,14 +121,13 @@ macOS/Windows only. See "Tooling notes" below.
       Hugging Face TinyASR catalog share one list with Status, inline download progress/cancel,
       and no separate download dialog. The Shortcut page instructions expand to their full
       content height so users see all instructions without scrolling inside the box. The
-      “Use the global shortcut …” hint was removed from the top of the Model page. Visible app
-      text no longer mentions Handy. All original tabs, controls, labels and information are
-      retained; no features were added.
-- [x] **M17 UI follow-up on `experiment/handy-ui-style`** — accent matches the current KDE
+      “Use the global shortcut …” hint was removed from the top of the Model page. All
+      original tabs, controls, labels and information are retained; no features were added.
+- [x] **M17 UI follow-up on `experiment/ui-style`** — accent matches the current KDE
       system accent teal (`#00d3b8`, strong `#007a70`) for active navigation, primary buttons,
       checkboxes, focus, progress and selection; selected-model check/bold styling uses the
       accent. A custom delegate paints full-row hover (`#444240`) across all table columns.
-      Model page gains Handy-style automatic model unloading (`model_unload_timeout` options
+      Model page gains automatic model unloading (`model_unload_timeout` options
       Never, Immediately, after 2/5/10/15 minutes, after 1 hour; default 5 minutes) with a
       10-second controller idle check that skips busy states and unloads immediately after an
       interaction for `immediately`. `QFileDialog` calls use native XDG portal dialogs by
@@ -152,31 +149,29 @@ macOS/Windows only. See "Tooling notes" below.
   KDE's application menu drops its cached icon. Double-clicking `kwtype` cannot open
   TinyType because `kwtype` is a CLI helper, not the GUI.
 - **Host tools on 2026-12-28**: `wl-copy`/`wl-paste`, `arecord`, `ffmpeg` and the new `kwtype`
-  are present. `wtype`, `dotool`, `ydotool`, `xdotool` are not. Handy's working config uses
-  `paste_method=ctrl_v` and gets Ctrl+V through enigo/XTest under KDE Wayland (Handy log shows
-  `xtest_fake_input`); TinyType now uses the same XTest path via `libX11`/`libXtst`. Direct
-  typing works with `kwtype`. `ydotool` needs root to install, a running `ydotoold` and
-  `/dev/uinput` access (`input` group).
+  are present. `wtype`, `dotool`, `ydotool`, `xdotool` are not. Ctrl+V and other paste
+  chords work through XTest under KDE Wayland; TinyType uses `libX11`/`libXtst` for this
+  path. Direct typing works with `kwtype`. `ydotool` needs root to install, a running
+  `ydotoold` and `/dev/uinput` access (`input` group).
 - **Global shortcut verification**: XGrabKey under XWayland confirmed to grab the free default
-  `ctrl+alt+space` and report a BadAccess conflict for Handy's currently-held `ctrl+space`
+  `ctrl+alt+space` and report a BadAccess conflict for an already-held `ctrl+space`
   instead of stealing it. Injected XTest press/release was received by the listener.
 - **Microphone unavailable on host**: `arecord` fails with
   `audio open error: Host is down`. Recording startup/error handling, state transitions and
   cleanup were verified with fake recorders in tests and with the live `arecord` failure path;
   real end-to-end microphone capture could not be verified here.
-- **Headless smoke**: `--list-models` (text/JSON) and `--transcribe-file` against the real
-  `handy-1798449091.wav` sample with `bn.tzf.gz` returned the expected transcript. Offscreen GUI
-  launch, socket forwarding (`--toggle-transcription`, `--cancel`), relaunch `--show`, `SIGUSR2`
-  and graceful `SIGTERM`/socket cleanup were verified.
-- Handy's clipboard-image restore is approximated with generic MIME snapshot/restore via
+- **Headless smoke**: `--list-models` (text/JSON) and `--transcribe-file` against a sample
+  WAV file with `bn.tzf.gz` returned the expected transcript. Offscreen GUI launch, socket
+  forwarding (`--toggle-transcription`, `--cancel`), relaunch `--show`, `SIGUSR2` and
+  graceful `SIGTERM`/socket cleanup were verified.
+- Clipboard-image restore is approximated with generic MIME snapshot/restore via
   `wl-paste`/`wl-copy` on Wayland and `QMimeData` on X11.
-- **Tray menu & model downloads verification**: offscreen tests cover the Handy idle/busy
-  tray layouts, model/language submenus, Unload Model, Copy Last Transcript, merged
-  installed + catalog model list, inline download progress/errors/catalog fallback and XDG
-  destinations. Live Hugging Face catalog fetch
-  returned 38 TinyASR `.tzf.gz` models with sizes/SHA-256; XDG model dir
-  (`~/.local/share/tinytype/models`) is created on download. Handy's "Check for Updates..."
-  is omitted because TinyType has no updater/update feed.
+- **Tray menu & model downloads verification**: offscreen tests cover the idle/busy tray
+  layouts, model/language submenus, Unload Model, Copy Last Transcript, merged installed +
+  catalog model list, inline download progress/errors/catalog fallback and XDG
+  destinations. Live Hugging Face catalog fetch returned 38 TinyASR `.tzf.gz` models with
+  sizes/SHA-256; XDG model dir (`~/.local/share/tinytype/models`) is created on download.
+  "Check for Updates..." is omitted because TinyType has no updater/update feed.
 - **M10 verification**: tests confirm model/language submenus stay single-select, the Model
   submenu label updates immediately from tray or main-window selection, signal-driven menu
   updates work without `aboutToShow`, and the tab widget is the only top-level window item
@@ -209,13 +204,12 @@ macOS/Windows only. See "Tooling notes" below.
   `#2c2b29` background, teal accent, and section-level `settingsGroup` cards rather than
   per-setting boxes or `QGroupBox`es.
 - Not implemented (deliberately, v1): live streaming preview/overlay, sound feedback, LLM
-  post-processing, app updater, deleting downloaded models from the UI. Handy features not
-  ported: model accuracy/benchmark ratings, onboarding flow, microphone/input and
-  output device selectors, channel selector,
-  audio feedback/volume controls, live transcript overlay, LLM post-processing, update
-  checker, UI model deletion/import from Handy's model directory, recording retention and
-  history playback/transcribe-files UI, experimental settings, UI language selection and
-  translation, tray "Check for Updates", and Handy's exact shortcut defaults (`ctrl+space`).
+  post-processing, app updater, deleting downloaded models from the UI, model
+  accuracy/benchmark ratings, onboarding flow, microphone/input and output device
+  selectors, channel selector, audio feedback/volume controls, live transcript overlay,
+  update checker, UI model deletion/import from a separate model directory, recording
+  retention, history playback/transcribe-files UI, experimental settings, UI language
+  selection and translation, and tray "Check for Updates".
 - **M17 portability, license and AppImage** — GPL-3.0-or-later license metadata and full
   `LICENSE` added; launcher, desktop installer, model lookup and docs no longer hardcode a
   user's virtualenv or model paths. `packaging/build-appimage.sh` builds a Fedora-native

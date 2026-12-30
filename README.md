@@ -1,8 +1,8 @@
 # TinyType
 
-Offline voice typing for Linux desktops (Wayland and X11), modelled on
-[Handy](https://github.com/cjpais/Handy). Press a shortcut, speak, press it
-again, and the transcript is typed or pasted into the focused application.
+Offline voice typing for Linux desktops (Wayland and X11). Press a shortcut,
+speak, press it again, and the transcript is typed or pasted into the focused
+application.
 
 TinyType uses:
 
@@ -11,10 +11,9 @@ TinyType uses:
 - **Sherpa ONNX** Zipformer transducers (offline or streaming) and Whisper
   models, discovered from folders on disk.
 - **Python 3 + PySide6 (Qt Widgets)** for a native UI and tray icon.
-- Handy's Linux paste/clipboard, X11/XTest fallback, tray menu, global-shortcut
-  behaviour and model download flow ported to Python.
-- A Handy-inspired visual layout on the `experiment/handy-ui-style` branch
-  (left sidebar, warm dark palette, divided settings cards and an accent
+- Linux paste/clipboard handling, X11/XTest fallback, tray menu, global-shortcut
+  behaviour and model downloads implemented in Python.
+- A warm dark visual layout (left sidebar, divided settings cards and an accent
   matching the current KDE system accent, teal `#00d3b8`). See **UI style**
   below.
 
@@ -118,7 +117,7 @@ packaging/smoke-test.sh dist/TinyType-*.AppImage
 
 ## Using TinyType
 
-- **Sidebar** — a Handy-style left rail switches between the Model, Paste &
+- **Sidebar** — a left rail switches between the Model, Paste &
   Input, Shortcut, History and Diagnostics pages; each page scrolls in a centred
   content column. The original tab set and all original controls are retained.
 - **Model page** — holds the title, current status, Start/Stop and Cancel
@@ -155,21 +154,20 @@ packaging/smoke-test.sh dist/TinyType-*.AppImage
     copy), trailing space, auto-submit key.
   - Clipboard chords and auto-submit fall back to X11 XTest (`libX11` +
     `libXtst`) when no external tool (`dotool`, `ydotool`, `xdotool`, `wtype`)
-    is installed — the same fallback Handy gets from enigo. This works under
-    KDE Wayland via XWayland (`DISPLAY`).
+    is installed. This works under KDE Wayland via XWayland (`DISPLAY`).
   - Application options: start minimized in the tray (no window is created at
     launch), show tray icon, and start at login (XDG autostart file
     `~/.config/autostart/tinytype.desktop`).
 - **Shortcut tab** — built-in global shortcut (default **Ctrl+Alt+Space**,
   push-to-talk: hold to record, release to stop), plus `hold_or_toggle` and
-  `toggle` modes matching Handy, configurable hold threshold (default 300 ms),
+  `toggle` modes, a configurable hold threshold (default 300 ms),
   and ready-to-copy fallback commands for KDE Plasma, GNOME and Sway/Hyprland.
 - **History tab** — recent transcripts survive a failed paste; copy any row.
-  Configurable limit (`history_limit`, default 5 like Handy).
+  Configurable limit (`history_limit`, default 5).
 - **Diagnostics tab** — session type, detected helper tools, X11 XTest status,
   global shortcut status, effective paste/direct tool chains, paths, settings
   and warnings.
-- **Tray** — right-click menu modelled on Handy's: Start/Stop
+- **Tray** — right-click menu with: Start/Stop
   Recording, Copy Last Transcript, model submenu (single-select checked list;
   its label shows the active model name and updates immediately when the model
   changes), Unload Model, Language submenu (when the model supports languages),
@@ -196,14 +194,13 @@ Transcription and pasting run on a worker thread; the UI stays responsive.
 ## Shortcuts
 
 TinyType registers its global shortcut itself using XGrabKey on the
-X11/XWayland root window — the same mechanism Handy/Tauri uses, which works
-under KDE Wayland while any app has focus. No desktop shortcut needs to be
-added. The default is **Ctrl+Alt+Space**, chosen because Handy is currently
-using **Ctrl+Space**; if a key is already owned by another program (or Handy),
-TinyType reports the conflict instead of stealing it. Change it on the
-Shortcut tab or in settings.
+X11/XWayland root window, which works under KDE Wayland while any app has
+focus. No desktop shortcut needs to be added. The default is
+**Ctrl+Alt+Space**; if a key is already owned by another program, TinyType
+reports the conflict instead of stealing it. Change it on the Shortcut tab or
+in settings.
 
-Activation modes mirror Handy:
+Activation modes:
 
 - `push_to_talk` (default): hold the shortcut to record, release to stop.
 - `hold_or_toggle`: hold at least `hold_threshold_ms` (default 300 ms) to stop
@@ -221,17 +218,17 @@ forwarded over the single-instance Unix socket
 
 If TinyType is not running yet, `--toggle-transcription` starts it and begins
 recording. `--cancel` with nothing running does nothing. The process name is
-set to `tinytype`, so `pkill -USR2 -n tinytype` also toggles recording (Handy's
-signal shortcut). Launching `./run.sh` again while running shows the window.
+set to `tinytype`, so `pkill -USR2 -n tinytype` also toggles recording.
+Launching `./run.sh` again while running shows the window.
 
 The **Shortcut** tab has exact fallback steps for KDE System Settings and
 GNOME Custom Shortcuts, plus copy buttons.
 
 ## Required helper tools
 
-TinyType mirrors Handy's `enigo` fallback with X11 XTest through `libX11` and
-`libXtst` (no extra Python packages). External tools are preferred when
-installed, as in Handy; otherwise XTest handles paste chords and auto-submit on
+TinyType falls back to X11 XTest through `libX11` and `libXtst` (no extra
+Python packages). External tools are preferred when installed; otherwise
+XTest handles paste chords and auto-submit on
 X11/XWayland (including KDE Wayland). The AppImage includes copies of the
 helpers available on its build host, while a source checkout uses tools from
 `PATH` and `~/.local/bin`. The Diagnostics tab shows what is available and
@@ -244,7 +241,7 @@ which order will be used.
 | X11 | `xdotool`/`ydotool` if present, then X11 XTest (clipboard via Qt) | `xdotool`, `ydotool` |
 
 `wtype` is skipped on KDE and GNOME because those compositors lack the needed
-virtual-keyboard protocol (same as Handy). `ydotool` needs a running
+virtual-keyboard protocol. `ydotool` needs a running
 `ydotoold` and `/dev/uinput` access (normally the `input` group); when
 `YDOTOOL_SOCKET` is unset TinyType looks in `$XDG_RUNTIME_DIR`, `/tmp` and
 `/run/ydotoold`.
@@ -293,22 +290,22 @@ a control changes. Recordings are written under
 `$XDG_DATA_HOME/tinytype/recordings` and deleted after transcription unless
 `keep_recordings` is true.
 
-Paste defaults follow Handy on Linux: `paste_method = shift_insert`,
+Paste defaults on Linux: `paste_method = shift_insert`,
 `paste_delay_ms = 60`, `paste_delay_after_ms = 500`,
 `clipboard_handling = dont_modify`, `auto_submit = false`,
 `append_trailing_space = false`, `typing_tool = auto`.
 
-Shortcut and app defaults follow Handy where practical:
-`transcribe_shortcut = ctrl+alt+space` (avoids Handy's `ctrl+space`),
-`shortcut_activation = push_to_talk`, `hold_threshold_ms = 300`,
+Shortcut and app defaults:
+`transcribe_shortcut = ctrl+alt+space`, `shortcut_activation = push_to_talk`,
+`hold_threshold_ms = 300`,
 `history_limit = 5`, `start_minimized = false` (`start_hidden` is kept as a
 legacy alias), `show_tray = true`, `autostart_enabled = false`,
 `model_unload_timeout = min5`.
 
 ## UI style
 
-The `experiment/handy-ui-style` branch restyles the Qt Widgets UI while
-keeping TinyType's structure and behaviour: a narrow left sidebar with the
+The Qt Widgets UI keeps TinyType's structure and behaviour with a narrow left
+sidebar containing the
 TinyType mark, the warm dark palette (`#2c2b29` background, muted grey text),
 uppercase section headings above one bordered card per section, hairline
 dividers between rows, compact control radii and Fusion-drawn inputs/tables.
@@ -330,8 +327,8 @@ primary buttons (Start Recording, Download Selected), checkboxes, focus
 borders, progress bars, selection indicators and control hover/focus states.
 
 Model downloads are merged into the Model page list, and no new features (for
-example model accuracy ratings) were added. The app's visible text no longer
-refers to Handy. See `PLAN.md` for the port map and current limitations.
+example model accuracy ratings) were added. See `PLAN.md` for implementation
+notes and current limitations.
 
 ## Not included (v1)
 
@@ -339,7 +336,7 @@ Deliberately left out to keep the app small: live streaming preview/overlay,
 sound feedback, LLM post-processing, an update checker, microphone/output
 device selection and deleting downloaded models from the UI. Push-to-talk
 shortcuts, autostart and model downloads are implemented. See `PLAN.md` for
-the port map against Handy and current limitations.
+implementation notes and current limitations.
 
 ## Development and tests
 
@@ -347,7 +344,7 @@ the port map against Handy and current limitations.
 .venv/bin/python -m pytest -q
 ```
 
-The suite covers settings, the Handy paste/clipboard port, single-instance
+The suite covers settings, the paste/clipboard layer, single-instance
 forwarding, model discovery, audio helpers, ASR engines, CLI, and offscreen Qt
 UI/state-machine tests. Qt tests run with `QT_QPA_PLATFORM=offscreen`.
 

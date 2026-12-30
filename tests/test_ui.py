@@ -1045,7 +1045,7 @@ def test_model_table_fits_twelve_rows_and_has_not_installed_section(qapp, tmp_pa
 
 
 # ==========================================================================
-# Handy-style shortcut activation modes and settings
+# Shortcut activation modes and settings
 # ==========================================================================
 
 
@@ -1222,7 +1222,7 @@ def test_shortcut_instructions_show_all_text_without_inner_scroll(qapp, tmp_path
         window.close()
 
 
-def test_shortcut_tab_and_easy_handy_settings(qapp, tmp_path, monkeypatch):
+def test_shortcut_tab_and_easy_settings(qapp, tmp_path, monkeypatch):
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
     model = make_tiny_model(tmp_path / "models")
     settings = make_settings(tmp_path, str(model.resolve()))
@@ -1303,7 +1303,7 @@ def test_shortcut_tab_and_easy_handy_settings(qapp, tmp_path, monkeypatch):
 
 
 # ==========================================================================
-# Handy-style tray context menu and model downloads
+# Tray context menu and model downloads
 # ==========================================================================
 
 
@@ -1318,7 +1318,7 @@ def _action_by_text(menu, text_prefix):
     raise AssertionError(f"action starting with {text_prefix!r} not found in {_action_texts(menu)}")
 
 
-def test_tray_menu_idle_matches_handy_options(qapp, tmp_path):
+def test_tray_menu_idle_options(qapp, tmp_path):
     from tinytype.ui.tray_menu import TrayMenu
 
     scan = tmp_path / "models"
@@ -1405,7 +1405,7 @@ def test_tray_menu_idle_matches_handy_options(qapp, tmp_path):
         _action_by_text(menu, "Quit").trigger()
         assert quits == [True]
 
-        # Busy layout mirrors Handy: no model/language submenu, Cancel present.
+        # Busy layout: no model/language submenu, Cancel present.
         controller.select_model(str(whisper.resolve()))
         controller.toggle()
         assert controller.state == RECORDING
@@ -1787,7 +1787,7 @@ def test_main_window_tabs_at_top_and_status_controls_on_model_page(qapp, tmp_pat
         window.close()
 
 
-def test_handy_theme_uses_teal_accent_and_section_cards(qapp, tmp_path):
+def test_theme_uses_teal_accent_and_section_cards(qapp, tmp_path):
     from tinytype.ui import theme
 
     # The warm dark background stays, while the accent matches the current
@@ -1840,17 +1840,5 @@ def test_handy_theme_uses_teal_accent_and_section_cards(qapp, tmp_path):
         assert window.toggle_btn.property("variant") == "primary"
         assert window.toggle_btn.objectName() == "recordButton"
 
-        # The reference application's name no longer appears in UI text,
-        # tooltips, dropdown entries or the shortcut help.
-        for label in window.findChildren(QLabel):
-            assert "handy" not in label.text().lower()
-        for combo in window.findChildren(QComboBox):
-            for i in range(combo.count()):
-                assert "handy" not in combo.itemText(i).lower()
-        for widget in window.findChildren(QPushButton):
-            assert "handy" not in widget.text().lower()
-            assert "handy" not in widget.toolTip().lower()
-        assert "handy" not in window.shortcut_tab.instructions.toPlainText().lower()
-        assert "handy" not in window.history_tab.limit_spin.toolTip().lower()
     finally:
         window.close()

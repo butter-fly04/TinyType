@@ -19,7 +19,7 @@ from tinytype.config import (
 )
 
 
-def test_defaults_match_handy_linux():
+def test_linux_defaults():
     d = default_settings()
     assert d["paste_method"] == "shift_insert"
     assert d["paste_delay_ms"] == 60
@@ -29,8 +29,7 @@ def test_defaults_match_handy_linux():
     assert d["auto_submit"] is False
     assert d["append_trailing_space"] is False
     assert d["threads"] == 4
-    # Handy shortcut and app-behaviour defaults. Ctrl+Alt+Space is free by
-    # default and does not collide with Handy's Ctrl+Space.
+    # Shortcut and app-behaviour defaults.
     assert d["transcribe_shortcut"] == "ctrl+alt+space"
     assert d["shortcut_activation"] == "push_to_talk"
     assert d["hold_threshold_ms"] == 300
