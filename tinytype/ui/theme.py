@@ -5,13 +5,11 @@ scrollable content column, grouped cards with thin borders, soft 8-12 px
 corner radii and a small set of muted grey tokens on a warm dark background
 (``#2c2b29``).
 
-The accent matches the current KDE desktop accent (``AccentColor=0,211,184``,
-teal ``#00d3b8``) with darker teal shades for filled controls and text contrast.
+The accent is a fixed teal (``#00d3b8``) with darker teal shades for filled
+controls and text contrast.
 """
 
 from __future__ import annotations
-
-from pathlib import Path
 
 from PySide6.QtGui import QColor, QPalette
 from PySide6.QtWidgets import QApplication
@@ -31,8 +29,8 @@ ALT_BG = "#302f2d"
 DISABLED_BG = "#343230"
 DISABLED_TEXT = "#777471"
 
-# Desktop teal accent (KDE AccentColor=0,211,184) with darker fills for
-# contrast on primary buttons and selection.
+# Fixed teal accent with darker fills for contrast on primary buttons and
+# selection.
 ACCENT = "#00d3b8"
 ACCENT_STRONG = "#007a70"
 ACCENT_HOVER = "#00857a"
@@ -46,11 +44,6 @@ MOSS = "#86c9a4"
 WARNING = "#fbbf24"
 ERROR = "#f87171"
 ERROR_WASH = "#493533"
-
-_ASSETS = Path(__file__).resolve().parents[1] / "assets"
-_CHECK_ICON = (_ASSETS / "check.svg").as_posix()
-_CHEVRON_DOWN = (_ASSETS / "chevron-down.svg").as_posix()
-_CHEVRON_UP = (_ASSETS / "chevron-up.svg").as_posix()
 
 
 def _palette() -> QPalette:
@@ -298,9 +291,8 @@ QComboBox::drop-down {{
     background: transparent;
 }}
 QComboBox::down-arrow {{
-    image: url("{_CHEVRON_DOWN}");
-    width: 12px;
-    height: 12px;
+    width: 10px;
+    height: 10px;
 }}
 QComboBox QAbstractItemView {{
     background-color: {BG};
@@ -338,14 +330,12 @@ QSpinBox::up-button:hover, QSpinBox::down-button:hover {{
     background-color: {WASH_HOVER};
 }}
 QSpinBox::up-arrow {{
-    image: url("{_CHEVRON_UP}");
-    width: 9px;
-    height: 9px;
+    width: 8px;
+    height: 8px;
 }}
 QSpinBox::down-arrow {{
-    image: url("{_CHEVRON_DOWN}");
-    width: 9px;
-    height: 9px;
+    width: 8px;
+    height: 8px;
 }}
 
 /* ---- Check boxes ------------------------------------------------------- */
@@ -367,7 +357,6 @@ QCheckBox::indicator:hover {{
 QCheckBox::indicator:checked {{
     background-color: {ACCENT_STRONG};
     border-color: {ACCENT_STRONG};
-    image: url("{_CHECK_ICON}");
 }}
 QCheckBox::indicator:disabled {{
     background-color: {DISABLED_BG};

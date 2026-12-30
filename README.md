@@ -13,9 +13,8 @@ TinyType uses:
 - **Python 3 + PySide6 (Qt Widgets)** for a native UI and tray icon.
 - Linux paste/clipboard handling, X11/XTest fallback, tray menu, global-shortcut
   behaviour and model downloads implemented in Python.
-- A warm dark visual layout (left sidebar, divided settings cards and an accent
-  matching the current KDE system accent, teal `#00d3b8`). See **UI style**
-  below.
+- A warm dark visual layout (left sidebar, divided settings cards and a
+  hardcoded teal accent `#00d3b8`). See **UI style** below.
 
 ## Quick start
 
@@ -73,27 +72,21 @@ Standard directories used:
 
 ## AppImage
 
-`packaging/build-appimage.sh` builds a self-contained, relocatable AppDir with
-PyInstaller (onedir, not onefile) and packages it with `appimagetool`. It
-bundles Python, PySide6/Qt, TinyASR, Sherpa ONNX, NumPy, PyAV and its FFmpeg
-libraries, plus optional helper tools found on the build host (`ffmpeg`,
-`arecord`, `wl-copy`, `wl-paste`, `kwtype`). Missing helpers are skipped and
-TinyType falls back to tools on the user's `PATH`.
+The app-specific AnyLinux recipe lives in `packaging/anylinux/` and is built
+by `.github/workflows/anylinux-appimage.yml` on GitHub Actions (or with
+`gh workflow run anylinux-appimage.yml`) inside the pkgforge Arch Linux
+container. It uses `quick-sharun` and installs the application into `/usr`
+before deployment. The bundle includes Python, PySide6/Qt (Core, Gui, Widgets
+and DBus), TinyASR, Sherpa ONNX, NumPy, PyAV with its FFmpeg libraries (`ffmpeg-mini`,
+so no `ffmpeg` CLI is required), and helper tools (`arecord`, `wl-copy`,
+`wl-paste`, `kwtype`). Unused Qt bindings, Python packages, type stubs, tests
+and SVG assets are trimmed to keep the AppImage small; icons are painted in
+code and the accent is the fixed teal `#00d3b8`.
 
-```sh
-# From the repository root:
-.venv/bin/pip install -e ".[sherpa,build]"
-PYTHON=.venv/bin/python SUFFIX=fedora packaging/build-appimage.sh
-
-# If appimagetool is already available elsewhere:
-APPIMAGETOOL=/path/to/appimagetool-x86_64.AppImage \
-    PYTHON=.venv/bin/python SUFFIX=fedora packaging/build-appimage.sh
-```
-
-Output is `dist/TinyType-<version>[-<suffix>]-x86_64.AppImage` with a matching
-`.sha256` file. If `appimagetool` is not supplied, the script downloads it once
-into `packaging/.cache/` and extracts it so FUSE is not required during the
-build. Set `BUNDLE_TOOLS=""` to skip helper tools.
+`tinyasr==0.2.0` currently ships only an x86_64 wheel, so the workflow builds
+an x86_64 AppImage. Pushing a change to `main` or running the workflow
+manually creates/updates the GitHub release with the AppImage, its `.zsync`
+update information and checksums.
 
 Run the AppImage directly (`./TinyType-...AppImage`); if FUSE is unavailable,
 use `./TinyType-...AppImage --appimage-extract-and-run`. Settings, models,
@@ -101,12 +94,10 @@ recordings and autostart entries still live under the standard XDG directories,
 so they are shared with a source checkout. Desktop shortcuts and autostart
 entries created from inside the AppImage use the AppImage file path
 (`$APPIMAGE`) and a stable `Icon=tinytype`, never the temporary mount path.
-The build is Fedora-native when built on Fedora: it targets machines with a
-compatible glibc; build inside an older distro/container if you need an older
-glibc baseline. It never relabels files or uses SELinux `:z`/`:Z` mounts.
+The recipe never relabels files or uses SELinux `:z`/`:Z` mounts.
 
-After building, run the smoke test (headless transcription checks run when
-model/audio paths are supplied):
+After downloading a built AppImage, run the smoke test (headless transcription
+checks run when model/audio paths are supplied):
 
 ```sh
 TINYTYPE_TEST_AUDIO=/path/to/speech.wav \
@@ -249,7 +240,9 @@ virtual-keyboard protocol. `ydotool` needs a running
 Other tools:
 
 - `arecord` (alsa-utils) for microphone capture.
-- `ffmpeg` for decoding audio for Sherpa ONNX models (TinyASR decodes internally).
+- PyAV (the `av` Python package, with its FFmpeg shared libraries) for
+  decoding audio files for Sherpa ONNX models; no `ffmpeg` CLI is required.
+  TinyASR decodes internally.
 - `wl-copy` and `wl-paste` (wl-clipboard) on Wayland for saving/restoring the
   clipboard and PRIMARY selection.
 
@@ -321,10 +314,10 @@ highlighting and inline download progress/cancel instead of a separate
 download dialog. The Keyboard shortcut instructions expand to fit all of their
 text without an inner scrollbar.
 
-The accent matches the current KDE system accent, **teal** (`#00d3b8` with
-`#007a70` for filled primary actions). It highlights the active sidebar item,
-primary buttons (Start Recording, Download Selected), checkboxes, focus
-borders, progress bars, selection indicators and control hover/focus states.
+The accent is a fixed **teal** (`#00d3b8` with `#007a70` for filled primary
+actions). It highlights the active sidebar item, primary buttons (Start
+Recording, Download Selected), checkboxes, focus borders, progress bars,
+selection indicators and control hover/focus states.
 
 Model downloads are merged into the Model page list, and no new features (for
 example model accuracy ratings) were added. See `PLAN.md` for implementation

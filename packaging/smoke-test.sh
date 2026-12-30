@@ -51,7 +51,7 @@ if [ -n "${TINYTYPE_TEST_AUDIO:-}" ] && [ -n "${TINYTYPE_TEST_TINYASR_MODEL:-}" 
 fi
 
 if [ -n "${TINYTYPE_TEST_AUDIO:-}" ] && [ -n "${TINYTYPE_TEST_SHERPA_MODEL:-}" ]; then
-    echo "==> headless Sherpa transcription (uses bundled ffmpeg)"
+    echo "==> headless Sherpa transcription (uses bundled PyAV/FFmpeg libraries)"
     "${RUN[@]}" --transcribe-file "$TINYTYPE_TEST_AUDIO" \
         --model "$TINYTYPE_TEST_SHERPA_MODEL" --json
 fi

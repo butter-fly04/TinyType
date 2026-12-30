@@ -8,7 +8,6 @@ last used one is kept alive between dictations.
 from __future__ import annotations
 
 import ctypes
-import subprocess
 import sys
 import threading
 from pathlib import Path
@@ -130,37 +129,54 @@ def build_whisper_recognizer(model_dir: Path, threads: int, language: str = ""):
     )
 
 
-def load_audio_ffmpeg(path: str | Path):
-    """Decode any audio file to mono 16 kHz float32 using ffmpeg."""
-    cmd = [
-        "ffmpeg",
-        "-v",
-        "error",
-        "-i",
-        str(path),
-        "-f",
-        "f32le",
-        "-acodec",
-        "pcm_f32le",
-        "-ac",
-        "1",
-        "-ar",
-        str(SAMPLE_RATE),
-        "-",
-    ]
+def load_audio(path: str | Path):
+    """Decode any audio file to mono 16 kHz float32 using PyAV."""
     try:
-        proc = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=120)
-    except FileNotFoundError as exc:
-        raise RecognizerError("ffmpeg not found (needed to decode audio for Sherpa models)") from exc
-    except subprocess.TimeoutExpired as exc:
-        raise RecognizerError(f"ffmpeg timed out decoding {path}") from exc
-    if proc.returncode != 0:
+        import av
+    except ImportError as exc:  # pragma: no cover - depends on environment
         raise RecognizerError(
-            f"ffmpeg failed for {path}: {proc.stderr.decode('utf-8', 'replace').strip()}"
-        )
+            "PyAV (av) is not installed; it is needed to decode audio for Sherpa models"
+        ) from exc
     import numpy as np
 
-    return np.frombuffer(proc.stdout, dtype=np.float32).copy()
+    audio_path = Path(path)
+    if not audio_path.is_file():
+        raise RecognizerError(f"Audio file not found: {audio_path}")
+
+    chunks: list = []
+    try:
+        with av.open(str(audio_path)) as container:
+            stream = next(iter(container.streams.audio), None)
+            if stream is None:
+                raise RecognizerError(f"No audio stream found in {audio_path}")
+            resampler = av.AudioResampler(
+                format="flt",
+                layout="mono",
+                rate=SAMPLE_RATE,
+            )
+            for frame in container.decode(stream):
+                for out in resampler.resample(frame):
+                    chunks.append(out.to_ndarray().reshape(-1))
+            for out in resampler.resample(None):
+                chunks.append(out.to_ndarray().reshape(-1))
+    except RecognizerError:
+        raise
+    except Exception as exc:  # noqa: BLE001
+        raise RecognizerError(f"Failed to decode audio {audio_path}: {exc}") from exc
+
+    if not chunks:
+        return np.zeros(0, dtype=np.float32)
+    return np.ascontiguousarray(np.concatenate(chunks).astype(np.float32, copy=False))
+
+
+
+def _decode_audio_capability() -> tuple[bool, str]:
+    """Return (available, detail) for the bundled PyAV audio decoder."""
+    try:
+        import av  # type: ignore
+    except Exception as exc:  # noqa: BLE001
+        return False, str(exc)
+    return True, f"PyAV {getattr(av, '__version__', '?')}"
 
 
 def transcribe_chunked(recognizer, audio) -> str:
@@ -329,10 +345,10 @@ class RecognizerEngine:
                     result = impl.transcribe(str(audio_path), language=language or None)
                     return (result.text or "").strip()
                 if kind == "sherpa_streaming":
-                    audio = load_audio_ffmpeg(audio_path)
+                    audio = load_audio(audio_path)
                     return transcribe_streaming_audio(impl, audio).strip()
                 # sherpa_offline and whisper both use an OfflineRecognizer.
-                audio = load_audio_ffmpeg(audio_path)
+                audio = load_audio(audio_path)
                 return transcribe_chunked(impl, audio).strip()
             except RecognizerError:
                 raise

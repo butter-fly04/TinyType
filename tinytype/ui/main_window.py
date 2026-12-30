@@ -41,7 +41,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from .. import audio, downloads, models, paste
+from .. import audio, downloads, models, paste, recognizer
 from ..config import (
     AUTO_SUBMIT_KEYS,
     CLIPBOARD_HANDLING,
@@ -1857,7 +1857,6 @@ class DiagnosticsTab(QWidget):
             ("ydotool", paste.is_tool_available("ydotool")),
             ("xdotool", paste.is_tool_available("xdotool")),
             ("arecord", shutil.which("arecord") is not None),
-            ("ffmpeg", shutil.which("ffmpeg") is not None),
         )
         for name, _ in tool_checks:
             path = paste.find_tool(name) or shutil.which(name)
@@ -1872,6 +1871,11 @@ class DiagnosticsTab(QWidget):
             lines.append(
                 f"  ydotool socket env: {ydotool_socket or '(not set; auto-detect $XDG_RUNTIME_DIR, /tmp, /run/ydotoold)'}"
             )
+        decoder_ok, decoder_detail = recognizer._decode_audio_capability()
+        lines.append(
+            f"  {'audio dec':<10} "
+            f"{decoder_detail if decoder_ok else 'unavailable (' + decoder_detail + ')'}"
+        )
         lines.append("")
 
         lines.append("Paths:")
@@ -1933,8 +1937,11 @@ class DiagnosticsTab(QWidget):
             )
         if not shutil.which("arecord"):
             hints.append("arecord not found; recording requires alsa-utils.")
-        if selected and selected.get("kind") != "tinyasr" and not shutil.which("ffmpeg"):
-            hints.append("ffmpeg not found; Sherpa ONNX models need it to decode audio.")
+        if selected and selected.get("kind") != "tinyasr" and not decoder_ok:
+            hints.append(
+                "PyAV audio decoder unavailable; Sherpa ONNX models need it to decode audio "
+                f"({decoder_detail})."
+            )
         if selected is None:
             hints.append("No model selected. Open the Model tab to choose, import or download one.")
         if hints:

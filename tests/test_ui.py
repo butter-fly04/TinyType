@@ -663,7 +663,7 @@ def test_window_construction_tabs_and_settings_persistence(qapp, tmp_path):
         assert "TinyType 0.1.0" in text
         assert "Session:" in text
         assert "Tools:" in text
-        assert "wl-copy" in text and "arecord" in text and "ffmpeg" in text
+        assert "wl-copy" in text and "arecord" in text and "PyAV" in text
         assert str(settings.path) in text
         assert "sherpa-onnx-whisper-tiny" in text
         assert "Models found: 1" in text
@@ -1790,8 +1790,8 @@ def test_main_window_tabs_at_top_and_status_controls_on_model_page(qapp, tmp_pat
 def test_theme_uses_teal_accent_and_section_cards(qapp, tmp_path):
     from tinytype.ui import theme
 
-    # The warm dark background stays, while the accent matches the current
-    # KDE system accent (teal #00d3b8).
+    # The warm dark background stays, while the accent is the fixed teal
+    # #00d3b8 (no desktop accent lookup is required).
     assert theme.BG.lower() == "#2c2b29"
     assert theme.ACCENT.lower() == "#00d3b8"
     assert theme.ACCENT_STRONG.lower() == "#007a70"

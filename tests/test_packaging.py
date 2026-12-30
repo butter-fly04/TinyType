@@ -7,6 +7,7 @@ def test_desktop_and_appdata_metadata():
     desktop = (ROOT / "packaging/tinytype.desktop").read_text()
     assert "Exec=tinytype" in desktop
     assert "Icon=tinytype" in desktop
+    assert "StartupWMClass=tinytype" in desktop
     assert "Accessibility" in desktop
     assert "Utility" in desktop
 
@@ -15,22 +16,86 @@ def test_desktop_and_appdata_metadata():
     assert "<id>tinytype</id>" in appdata
 
 
-def test_appimage_recipe_references_assets_and_portability():
-    script = (ROOT / "packaging/build-appimage.sh").read_text()
-    assert "bundle_tools.py" in script
-    assert "make-icon.py" in script
-    assert "tinytype.spec" in script
+def test_anylinux_dependency_recipe_installs_runtime_and_builds_kwtype():
+    script = (ROOT / "packaging/anylinux/get-dependencies.sh").read_text()
+    assert "tinytype/config.py" in script
+    assert "~/version" in script
+    assert "pyside6" in script
+    assert "python-av" in script
+    assert "python-numpy" in script
+    assert "kwayland" in script
+    assert "meson" in script
+    assert "ninja" in script
+    assert "Sporif/KWtype" in script
+    assert "tinyasr==0.2.0" in script
+    assert "sherpa-onnx==1.13.8" in script
+    assert "sherpa-onnx-core==1.13.8" in script
+    assert "--no-deps" in script
+    assert "tinytype.svg" in script
+    assert "tinytype.desktop" in script
+    assert "tinytype.appdata.xml" in script
+    assert "get-debloated-pkgs --add-common --prefer-nano ffmpeg-mini" in script
+    # KWtype is compiled before debloated packages replace the Qt6 headers/moc.
+    assert script.index("Sporif/KWtype") < script.index("get-debloated-pkgs")
+
+
+def test_anylinux_appimage_recipe_bundles_python_qt_and_helpers():
+    script = (ROOT / "packaging/anylinux/make-appimage.sh").read_text()
+    for expected in (
+        "DEPLOY_PYTHON=1",
+        "DEPLOY_QT=1",
+        "QT_DIR=qt6",
+        "USE_HOST_DRIVERS=1",
+        "ADD_HOOKS=\"self-updater.hook\"",
+        "UPINFO=",
+        "ICON=/usr/share/icons/hicolor/scalable/apps/tinytype.svg",
+        "DESKTOP=/usr/share/applications/tinytype.desktop",
+        "STARTUPWMCLASS=tinytype",
+        "/usr/bin/tinytype",
+        "/usr/bin/arecord",
+        "/usr/bin/wl-copy",
+        "/usr/bin/wl-paste",
+        "/usr/bin/kwtype",
+        "libQt6Core.so",
+        "libQt6Gui.so",
+        "libQt6Widgets.so",
+        "libQt6DBus.so",
+        "PySide6/QtCore.abi3.so",
+        "PySide6/QtGui.abi3.so",
+        "PySide6/QtWidgets.abi3.so",
+        "shiboken6/Shiboken.abi3.so",
+        "_ssl",
+        "_hashlib",
+        "libavcodec.so",
+        "libavfilter.so",
+        "libavdevice.so",
+        "tinyasr",
+        "sherpa_onnx",
+        "numpy",
+        "platformdirs",
+        "quick-sharun \"$@\"",
+        "quick-sharun --make-appimage",
+        "quick-sharun --test",
+    ):
+        assert expected in script, expected
+    # Native FFmpeg libs come from ffmpeg-mini; no ffmpeg CLI is bundled.
+    assert "/usr/bin/ffmpeg" not in script
     assert ":z" not in script and ":Z" not in script
+    for relabel in ("chcon", "restorecon", "semanage"):
+        assert relabel not in script
 
-    apprun = (ROOT / "packaging/AppRun").read_text()
-    assert "usr/bin/tinytype-tools" in apprun
-    assert "usr/bin/tinytype" in apprun
 
-    spec = (ROOT / "packaging/tinytype.spec").read_text()
-    assert "tinytype/assets" in spec
-    assert "tinyasr" in spec
-    assert "sherpa_onnx" in spec
-    assert "av.libs" in spec
+def test_legacy_fedora_packaging_is_removed():
+    for rel in (
+        "packaging/AppRun",
+        "packaging/build-appimage.sh",
+        "packaging/bundle_tools.py",
+        "packaging/make-icon.py",
+        "packaging/tinytype.spec",
+        "packaging/tinytype_entry.py",
+        ".github/workflows/build-appimage.yml",
+    ):
+        assert not (ROOT / rel).exists(), rel
 
 
 def test_license_file_is_gpl3():
@@ -39,8 +104,28 @@ def test_license_file_is_gpl3():
     assert "Version 3, 29 June 2007" in text
 
 
-def test_ci_recipe_builds_without_selinux_relabeling():
-    workflow = (ROOT / ".github/workflows/build-appimage.yml").read_text()
-    assert "fedora:44" in workflow
-    assert "packaging/build-appimage.sh" in workflow
+def test_anylinux_workflow_uses_pkgforge_container_without_selinux_relabeling():
+    workflow = (ROOT / ".github/workflows/anylinux-appimage.yml").read_text()
+    assert "ghcr.io/pkgforge-dev/archlinux:latest" in workflow
+    assert "pkgforge-dev/anylinux-setup-action" in workflow
+    assert "pkgforge-dev/make-stable-appimage-release" in workflow
+    assert "packaging/anylinux/get-dependencies.sh" in workflow
+    assert "packaging/anylinux/make-appimage.sh" in workflow
+    assert "fedora" not in workflow.lower()
     assert ":z" not in workflow and ":Z" not in workflow
+    for relabel in ("chcon", "restorecon", "semanage"):
+        assert relabel not in workflow
+
+
+def test_audio_decoder_is_pyav_and_no_qss_svg_assets_remain():
+    recognizer = (ROOT / "tinytype/recognizer.py").read_text()
+    assert "import av" in recognizer
+    assert "load_audio_ffmpeg" not in recognizer
+    assert "subprocess" not in recognizer
+    theme = (ROOT / "tinytype/ui/theme.py").read_text()
+    assert ".svg" not in theme
+    assert "image: url" not in theme
+    for name in ("check.svg", "chevron-down.svg", "chevron-up.svg"):
+        assert not (ROOT / "tinytype/assets" / name).exists()
+    assert (ROOT / "tinytype/assets/tinytype.svg").is_file()
+    assert (ROOT / "tinytype/assets/silero_vad.onnx").is_file()

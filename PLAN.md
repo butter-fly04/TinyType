@@ -123,8 +123,8 @@ KDE Wayland without dotool/ydotool/wtype. Direct typing still uses the external 
       content height so users see all instructions without scrolling inside the box. The
       “Use the global shortcut …” hint was removed from the top of the Model page. All
       original tabs, controls, labels and information are retained; no features were added.
-- [x] **M17 UI follow-up on `experiment/ui-style`** — accent matches the current KDE
-      system accent teal (`#00d3b8`, strong `#007a70`) for active navigation, primary buttons,
+- [x] **M17 UI follow-up on `experiment/ui-style`** — accent is fixed teal
+      (`#00d3b8`, strong `#007a70`) for active navigation, primary buttons,
       checkboxes, focus, progress and selection; selected-model check/bold styling uses the
       accent. A custom delegate paints full-row hover (`#444240`) across all table columns.
       Model page gains automatic model unloading (`model_unload_timeout` options
@@ -148,8 +148,10 @@ KDE Wayland without dotool/ydotool/wtype. Direct typing still uses the external 
   theme; after changing the SVG, run the installer and `kbuildsycoca6 --noincremental` so
   KDE's application menu drops its cached icon. Double-clicking `kwtype` cannot open
   TinyType because `kwtype` is a CLI helper, not the GUI.
-- **Host tools on 2026-12-28**: `wl-copy`/`wl-paste`, `arecord`, `ffmpeg` and the new `kwtype`
-  are present. `wtype`, `dotool`, `ydotool`, `xdotool` are not. Ctrl+V and other paste
+- **Host tools on 2026-12-28**: `wl-copy`/`wl-paste`, `arecord` and the new `kwtype`
+  are present. `wtype`, `dotool`, `ydotool`, `xdotool` are not. Audio-file
+  decoding for Sherpa models uses the PyAV Python package and its bundled
+  FFmpeg shared libraries; the `ffmpeg` CLI is not required. Ctrl+V and other paste
   chords work through XTest under KDE Wayland; TinyType uses `libX11`/`libXtst` for this
   path. Direct typing works with `kwtype`. `ydotool` needs root to install, a running
   `ydotoold` and `/dev/uinput` access (`input` group).
@@ -212,8 +214,22 @@ KDE Wayland without dotool/ydotool/wtype. Direct typing still uses the external 
   selection and translation, and tray "Check for Updates".
 - **M17 portability, license and AppImage** — GPL-3.0-or-later license metadata and full
   `LICENSE` added; launcher, desktop installer, model lookup and docs no longer hardcode a
-  user's virtualenv or model paths. `packaging/build-appimage.sh` builds a Fedora-native
-  onedir AppImage with PyInstaller + appimagetool, bundling Python, PySide6/Qt, TinyASR,
-  Sherpa ONNX, NumPy, PyAV and optional helper tools (`ffmpeg`, `arecord`, `wl-copy`,
-  `wl-paste`, `kwtype`) found on the build host. Icon/metadata generation, smoke test and
-  GitHub Actions recipe included. AppImage autostart uses `$APPIMAGE` and `Icon=tinytype`.
+  user's virtualenv or model paths. The initial Fedora-native onedir PyInstaller AppImage
+  bundled Python, PySide6/Qt, TinyASR, Sherpa ONNX, NumPy, PyAV and helper tools, but at
+  ~210 MB it was rejected as too large. AppImage autostart uses `$APPIMAGE` and
+  `Icon=tinytype`.
+- [x] **M18 Portable lightweight AnyLinux AppImage** — replaced the Fedora/PyInstaller recipe
+      with an app-specific pkgforge AnyLinux recipe under `packaging/anylinux/` and
+      `.github/workflows/anylinux-appimage.yml` (x86_64 because `tinyasr==0.2.0` ships only an
+      x86_64 wheel). Uses `ghcr.io/pkgforge-dev/archlinux:latest`, `anylinux-setup-action`,
+      `quick-sharun` and `get-debloated-pkgs --add-common --prefer-nano ffmpeg-mini`. Builds
+      KWtype from source before debloating Qt6, installs TinyASR/Sherpa pinned wheels with
+      `--no-deps`, bundles Python, PySide6/Qt (Core/Gui/Widgets/DBus), NumPy, PyAV with
+      `ffmpeg-mini` libraries, and helper tools (`arecord`, `wl-copy`, `wl-paste`, `kwtype`).
+      Trims unused Python packages, Qt bindings, type stubs, tests and stdlib pieces to keep
+      the AppImage small; no SELinux relabeling or `:z`/`:Z` mounts. Replaced the `ffmpeg` CLI
+      decoder with PyAV (`tinytype.recognizer.load_audio`), updated diagnostics to report the
+      PyAV decoder, removed the QSS SVG checkbox/chevron assets (icons painted in code; accent
+      fixed to teal `#00d3b8`), updated smoke test/docs, and added workflow artifact/release
+      publishing. AppImage smoke-tested with TinyASR and Sherpa transcription, helper tools,
+      offscreen GUI startup and extract-and-run fallback.

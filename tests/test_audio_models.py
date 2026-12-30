@@ -257,3 +257,38 @@ def test_requires_sherpa_error_is_helpful():
     with mock.patch.dict(sys.modules, {"sherpa_onnx": None}):
         with pytest.raises(recognizer.RecognizerError, match="not installed"):
             recognizer._require_sherpa()
+
+
+def test_load_audio_decodes_to_mono_16k_float32(tmp_path):
+    import numpy as np
+
+    path = tmp_path / "stereo-44k.wav"
+    rate = 44100
+    samples = (np.sin(np.linspace(0, 200, rate)) * 6000).astype("<i2")
+    stereo = np.column_stack((samples, samples))
+    with wave.open(str(path), "wb") as w:
+        w.setnchannels(2)
+        w.setsampwidth(2)
+        w.setframerate(rate)
+        w.writeframes(stereo.tobytes())
+
+    decoded = recognizer.load_audio(path)
+    assert decoded.dtype == np.float32
+    assert decoded.ndim == 1
+    # 1 s at 44.1 kHz resampled to 16 kHz (plus/minus resampler padding).
+    assert abs(decoded.size - 16000) < 200
+    assert 0.05 < float(np.max(np.abs(decoded))) <= 1.0
+
+
+def test_load_audio_missing_and_corrupt_files_raise_recognizer_error(tmp_path):
+    with pytest.raises(recognizer.RecognizerError, match="not found"):
+        recognizer.load_audio(tmp_path / "missing.wav")
+    bad = tmp_path / "bad.wav"
+    bad.write_bytes(b"not audio at all")
+    with pytest.raises(recognizer.RecognizerError):
+        recognizer.load_audio(bad)
+
+
+def test_decode_audio_capability_reports_pyav():
+    ok, detail = recognizer._decode_audio_capability()
+    assert ok and "PyAV" in detail
