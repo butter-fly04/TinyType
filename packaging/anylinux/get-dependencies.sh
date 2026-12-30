@@ -19,6 +19,7 @@ echo "---------------------------------------------------------------"
 # installed while the full packages are still present; debloated equivalents
 # are installed afterwards.
 pacman -Syu --noconfirm \
+	alsa-plugins \
 	alsa-utils \
 	base-devel \
 	ca-certificates-mozilla \
@@ -39,6 +40,7 @@ pacman -Syu --noconfirm \
 	python-pip \
 	python-platformdirs \
 	python-setuptools \
+	pulseaudio-alsa \
 	qt6-base \
 	qt6-wayland \
 	shiboken6 \

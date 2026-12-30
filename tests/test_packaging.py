@@ -20,6 +20,8 @@ def test_anylinux_dependency_recipe_installs_runtime_and_builds_kwtype():
     script = (ROOT / "packaging/anylinux/get-dependencies.sh").read_text()
     assert "tinytype/config.py" in script
     assert "~/version" in script
+    assert "alsa-plugins" in script
+    assert "pulseaudio-alsa" in script
     assert "pyside6" in script
     assert "python-av" in script
     assert "python-numpy" in script
@@ -56,6 +58,13 @@ def test_anylinux_appimage_recipe_bundles_python_qt_and_helpers():
         "/usr/bin/wl-copy",
         "/usr/bin/wl-paste",
         "/usr/bin/kwtype",
+        "/usr/lib/alsa-lib/libasound_module_conf_pulse.so",
+        "/usr/lib/alsa-lib/libasound_module_ctl_pulse.so",
+        "/usr/lib/alsa-lib/libasound_module_pcm_pulse.so",
+        "AppDir/lib/alsa-lib/libasound_module_conf_pulse.so",
+        "AppDir/lib/alsa-lib/libasound_module_ctl_pulse.so",
+        "AppDir/lib/alsa-lib/libasound_module_pcm_pulse.so",
+        "99-pulseaudio-default.conf",
         "libQt6Core.so",
         "libQt6Gui.so",
         "libQt6Widgets.so",

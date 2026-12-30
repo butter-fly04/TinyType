@@ -147,13 +147,18 @@ packaging/smoke-test.sh dist/TinyType-*.AppImage
   - Clipboard chords and auto-submit fall back to X11 XTest (`libX11` +
     `libXtst`) when no external tool (`dotool`, `ydotool`, `xdotool`, `wtype`)
     is installed. This works under KDE Wayland via XWayland (`DISPLAY`).
-  - Application options: start minimized in the tray (no window is created at
-    launch), show tray icon, and start at login (XDG autostart file
+  - Application options: start minimized in the background (no window is
+    created at launch; works with or without a system tray host), show tray
+    icon, and start at login (XDG autostart file
     `~/.config/autostart/tinytype.desktop`).
 - **Shortcut tab** — built-in global shortcut (default **Ctrl+Alt+Space**,
   push-to-talk: hold to record, release to stop), plus `hold_or_toggle` and
   `toggle` modes, a configurable hold threshold (default 300 ms),
   and ready-to-copy fallback commands for KDE Plasma, GNOME and Sway/Hyprland.
+  Click **Capture…** and press any key combination to record a binding instead
+  of typing it; press Escape or click elsewhere to cancel. The existing global
+  grab is paused while capturing so the current shortcut cannot trigger
+  recording accidentally.
 - **History tab** — recent transcripts survive a failed paste; copy any row.
   Configurable limit (`history_limit`, default 5).
 - **Diagnostics tab** — session type, detected helper tools, X11 XTest status,
@@ -165,12 +170,15 @@ packaging/smoke-test.sh dist/TinyType-*.AppImage
   changes), Unload Model, Language submenu (when the model supports languages),
   Settings… (`Ctrl+,`) and Quit (`Ctrl+Q`); while recording/transcribing it
   switches to Cancel, Stop & Transcribe (recording only), Copy Last Transcript,
-  Settings… and Quit. Closing the window destroys its widget tree when a tray
-  is available, leaving only the tray, global shortcut and controller resident;
-  opening it again creates a fresh window. `--no-tray` or unavailable tray
-  makes closing quit. `--start-minimized` (with `--start-hidden` kept as an
-  alias) starts in the tray without creating the window. (Update checking is
-  not included because TinyType has no updater/update feed.)
+  Settings… and Quit. Closing the window destroys its widget tree while
+  leaving the controller, global shortcut and (when a tray host exists) tray
+  resident; opening TinyType again or a shortcut/command creates a fresh
+  window. This close-to-background behaviour is enabled by default even on
+  GNOME where no system tray host is available. `--no-tray` or disabling
+  **Show the system tray icon** makes closing quit.
+  `--start-minimized` (with `--start-hidden` kept as an alias) starts in the
+  background without creating the window. (Update checking is not included
+  because TinyType has no updater/update feed.)
 - **Icon and listening state** — a large, near-square outlined voice bubble with
   waveform bars in the Live Caption palette (about 88% of the canvas width and
   81% height, slightly wider than tall like Live Caption). The application icon

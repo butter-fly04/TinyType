@@ -6,7 +6,7 @@ from types import SimpleNamespace
 
 import pytest
 from PySide6.QtCore import QByteArray, QEvent, QMimeData, Qt
-from PySide6.QtGui import QGuiApplication, QMouseEvent, QPalette
+from PySide6.QtGui import QGuiApplication, QKeyEvent, QMouseEvent, QPalette
 from PySide6.QtWidgets import (
     QApplication,
     QComboBox,
@@ -799,6 +799,94 @@ def test_window_manager_destroys_hidden_window_and_recreates_it(qapp, tmp_path, 
         qapp.processEvents()
 
 
+def test_background_mode_without_tray_and_start_minimized(tmp_path):
+    settings = make_settings(tmp_path)
+    args = SimpleNamespace(no_tray=False, start_minimized=True, start_hidden=False)
+    assert app_module.background_mode_enabled(args, settings) is True
+    assert app_module.should_start_minimized(args, settings) is True
+
+    args.start_minimized = False
+    settings.set("start_minimized", False)
+    assert app_module.should_start_minimized(args, settings) is False
+
+    settings.set("start_minimized", True)
+    settings.set("show_tray", False)
+    assert app_module.background_mode_enabled(args, settings) is False
+    assert app_module.should_start_minimized(args, settings) is False
+
+    settings.set("show_tray", True)
+    no_tray = SimpleNamespace(no_tray=True, start_minimized=True, start_hidden=False)
+    assert app_module.background_mode_enabled(no_tray, settings) is False
+    assert app_module.should_start_minimized(no_tray, settings) is False
+
+
+def test_window_close_hides_in_background_without_tray_host(qapp, tmp_path):
+    model = make_tiny_model(tmp_path / "models")
+    settings = make_settings(tmp_path, str(model.resolve()))
+    controller, engine, recorder, pasted, clipboard = make_controller(tmp_path, settings=settings)
+    # GNOME has no tray host, but background_enabled keeps the app resident.
+    window = MainWindow(controller, tray_available=False, background_enabled=True)
+    try:
+        window.show()
+        qapp.processEvents()
+        hidden = []
+        window.hide_to_tray.connect(hidden.append)
+        window.close()
+        qapp.processEvents()
+        assert window.isVisible() is False
+        assert hidden == [window]
+
+        # Reopening (e.g. a second launch forwarding --show) shows the same
+        # window again instead of quitting the app.
+        window.show_and_raise()
+        qapp.processEvents()
+        assert window.isVisible() is True
+
+        # Explicitly turning off the tray/background option restores close=quit.
+        settings.set("show_tray", False)
+        window.close()
+        qapp.processEvents()
+        assert window.isVisible() is False
+    finally:
+        settings.set("show_tray", True)
+        window.close()
+
+
+def test_window_manager_keeps_background_resident_without_tray(qapp, tmp_path, monkeypatch):
+    from shiboken6 import isValid
+
+    from tinytype.app import WindowManager
+    from tinytype.ui import icons
+
+    model = make_tiny_model(tmp_path / "models")
+    settings = make_settings(tmp_path, str(model.resolve()))
+    controller, engine, recorder, pasted, clipboard = make_controller(tmp_path, settings=settings)
+    monkeypatch.setattr(downloads, "fetch_catalog", lambda *a, **k: [])
+    manager = WindowManager(
+        controller,
+        tray_available=False,
+        background_enabled=True,
+        icon=icons.app_icon(),
+    )
+    try:
+        manager.show_and_raise()
+        qapp.processEvents()
+        first = manager.window
+        assert first is not None and first.isVisible()
+        first.close()
+        qapp.processEvents()
+        assert wait_until(qapp, lambda: manager.window is None)
+        assert isValid(first) is False
+
+        manager.show_and_raise()
+        qapp.processEvents()
+        second = manager.window
+        assert second is not None and second is not first and second.isVisible()
+    finally:
+        manager.shutdown()
+        qapp.processEvents()
+
+
 def test_start_minimized_requested_from_flag_or_setting(tmp_path):
     from types import SimpleNamespace
 
@@ -1222,6 +1310,135 @@ def test_shortcut_instructions_show_all_text_without_inner_scroll(qapp, tmp_path
         window.close()
 
 
+def test_shortcut_capture_records_key_combination_and_suspends_listener(
+    qapp, tmp_path, monkeypatch
+):
+    model = make_tiny_model(tmp_path / "models")
+    settings = make_settings(tmp_path, str(model.resolve()))
+    controller, engine, recorder, pasted, _ = make_controller(
+        tmp_path, settings=settings
+    )
+
+    class FakeListener:
+        created = []
+
+        def __init__(self, binding, callback):
+            import tinytype.x11 as x11
+
+            self.parsed = x11.parse_shortcut(binding)
+            self.callback = callback
+            self.started = False
+            self.stopped = False
+            FakeListener.created.append(self)
+
+        def start(self):
+            self.started = True
+
+        def stop(self):
+            self.stopped = True
+
+        @property
+        def running(self):
+            return self.started and not self.stopped
+
+    monkeypatch.setattr(app_module.global_shortcut, "X11ShortcutListener", FakeListener)
+    controller.start_global_shortcuts()
+    initial = FakeListener.created[-1]
+    assert controller.shortcut_active is True
+    window = MainWindow(controller, tray_available=False)
+    try:
+        st = window.shortcut_tab
+        st._start_capture()
+        assert st._capturing is True
+        assert st.capture_btn.text().startswith("Press keys")
+        assert st.binding_edit.isEnabled() is False
+        assert initial.stopped is True
+        assert controller.shortcut_active is False
+        assert "paused" in controller.shortcut_status
+
+        # Modifier-only key presses wait for the main key.
+        qapp.sendEvent(
+            st.capture_btn,
+            QKeyEvent(
+                QEvent.Type.KeyPress,
+                Qt.Key.Key_Control,
+                Qt.KeyboardModifier.ControlModifier,
+            ),
+        )
+        assert st._capturing is True
+
+        # Ctrl+Shift+F9 is captured, normalized, saved and re-grabbed.
+        qapp.sendEvent(
+            st.capture_btn,
+            QKeyEvent(
+                QEvent.Type.KeyPress,
+                Qt.Key.Key_F9,
+                Qt.KeyboardModifier.ControlModifier
+                | Qt.KeyboardModifier.ShiftModifier,
+            ),
+        )
+        assert st._capturing is False
+        assert st.capture_btn.text() == "Capture…"
+        assert st.binding_edit.isEnabled() is True
+        assert st.binding_edit.text() == "ctrl+shift+f9"
+        assert st.binding_error.isHidden() is True
+        assert settings.get("transcribe_shortcut") == "ctrl+shift+f9"
+        assert FakeListener.created[-1].parsed.canonical == "ctrl+shift+f9"
+        assert FakeListener.created[-1].started is True
+        assert controller.shortcut_active is True
+
+        # Escape cancels and restores the previous binding.
+        active = FakeListener.created[-1]
+        st._start_capture()
+        assert active.stopped is True
+        qapp.sendEvent(
+            st.capture_btn,
+            QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_Escape, Qt.KeyboardModifier.NoModifier),
+        )
+        assert st._capturing is False
+        assert settings.get("transcribe_shortcut") == "ctrl+shift+f9"
+        assert FakeListener.created[-1].parsed.canonical == "ctrl+shift+f9"
+        assert controller.shortcut_active is True
+
+        # A combination without a modifier is rejected with an inline error.
+        st._start_capture()
+        qapp.sendEvent(
+            st.capture_btn,
+            QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_K, Qt.KeyboardModifier.NoModifier),
+        )
+        assert st._capturing is False
+        assert st.binding_error.isHidden() is False
+        assert "modifier" in st.binding_error.text().lower()
+        assert settings.get("transcribe_shortcut") == "ctrl+shift+f9"
+        assert FakeListener.created[-1].parsed.canonical == "ctrl+shift+f9"
+
+        # Losing focus cancels capture and resumes the listener.
+        active = FakeListener.created[-1]
+        st._start_capture()
+        assert active.stopped is True
+        qapp.sendEvent(st.capture_btn, QEvent(QEvent.Type.FocusOut))
+        assert st._capturing is False
+        assert settings.get("transcribe_shortcut") == "ctrl+shift+f9"
+        assert FakeListener.created[-1].parsed.canonical == "ctrl+shift+f9"
+        assert controller.shortcut_active is True
+    finally:
+        window.close()
+
+
+def test_shortcut_capture_key_token_mapping():
+    from tinytype.ui.main_window import _qt_key_token
+
+    assert _qt_key_token(Qt.Key.Key_A) == "a"
+    assert _qt_key_token(Qt.Key.Key_7) == "7"
+    assert _qt_key_token(Qt.Key.Key_F9) == "f9"
+    assert _qt_key_token(Qt.Key.Key_F24) == "f24"
+    assert _qt_key_token(Qt.Key.Key_Space) == "space"
+    assert _qt_key_token(Qt.Key.Key_Return) == "return"
+    assert _qt_key_token(Qt.Key.Key_PageDown) == "pagedown"
+    assert _qt_key_token(Qt.Key.Key_BracketLeft) == "bracketleft"
+    assert _qt_key_token(Qt.Key.Key_unknown) is None
+
+
 def test_shortcut_tab_and_easy_settings(qapp, tmp_path, monkeypatch):
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
     model = make_tiny_model(tmp_path / "models")
@@ -1260,7 +1477,7 @@ def test_shortcut_tab_and_easy_settings(qapp, tmp_path, monkeypatch):
         assert st.hold_threshold_spin.isEnabled() is False
 
         pt = window.paste_tab
-        assert pt.start_minimized_check.text() == "Start minimized in the system tray"
+        assert pt.start_minimized_check.text() == "Start minimized in the background"
         pt.start_minimized_check.setChecked(True)
         assert settings.get("start_minimized") is True
         assert settings.get("start_hidden") is True

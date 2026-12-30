@@ -1157,9 +1157,10 @@ class PasteTab(QWidget):
         layout.addWidget(paste_section)
 
         app_section, app_body = _settings_section("APPLICATION")
-        self.start_minimized_check = QCheckBox("Start minimized in the system tray")
+        self.start_minimized_check = QCheckBox("Start minimized in the background")
         self.start_minimized_check.setToolTip(
-            "Applies on the next launch; no window is created until it is shown"
+            "Applies on the next launch; no window is created until TinyType is "
+            "reopened or shown from the tray"
         )
         # Backwards-compatible attribute name used by older callers/tests.
         self.start_hidden_check = self.start_minimized_check
@@ -1359,6 +1360,69 @@ class PasteTab(QWidget):
 # Shortcut tab
 # ==========================================================================
 
+_CAPTURE_MODIFIER_KEYS = frozenset(
+    int(getattr(Qt.Key, name))
+    for name in (
+        "Key_Control",
+        "Key_Shift",
+        "Key_Alt",
+        "Key_Meta",
+        "Key_Super_L",
+        "Key_Super_R",
+        "Key_AltGr",
+        "Key_CapsLock",
+        "Key_NumLock",
+        "Key_ScrollLock",
+    )
+    if hasattr(Qt.Key, name)
+)
+
+
+def _qt_key_token(key: int) -> str | None:
+    """Map a Qt key code to the token notation understood by parse_shortcut."""
+    key = int(key)
+    special = {
+        int(Qt.Key.Key_Space): "space",
+        int(Qt.Key.Key_Escape): "escape",
+        int(Qt.Key.Key_Return): "return",
+        int(Qt.Key.Key_Enter): "return",
+        int(Qt.Key.Key_Tab): "tab",
+        int(Qt.Key.Key_Backtab): "tab",
+        int(Qt.Key.Key_Backspace): "backspace",
+        int(Qt.Key.Key_Delete): "delete",
+        int(Qt.Key.Key_Insert): "insert",
+        int(Qt.Key.Key_Home): "home",
+        int(Qt.Key.Key_End): "end",
+        int(Qt.Key.Key_PageUp): "pageup",
+        int(Qt.Key.Key_PageDown): "pagedown",
+        int(Qt.Key.Key_Up): "up",
+        int(Qt.Key.Key_Down): "down",
+        int(Qt.Key.Key_Left): "left",
+        int(Qt.Key.Key_Right): "right",
+        int(Qt.Key.Key_Comma): "comma",
+        int(Qt.Key.Key_Period): "period",
+        int(Qt.Key.Key_Slash): "slash",
+        int(Qt.Key.Key_Backslash): "backslash",
+        int(Qt.Key.Key_Minus): "minus",
+        int(Qt.Key.Key_Plus): "plus",
+        int(Qt.Key.Key_Equal): "equal",
+        int(Qt.Key.Key_Semicolon): "semicolon",
+        int(Qt.Key.Key_Apostrophe): "apostrophe",
+        int(Qt.Key.Key_QuoteLeft): "grave",
+        int(Qt.Key.Key_BracketLeft): "bracketleft",
+        int(Qt.Key.Key_BracketRight): "bracketright",
+    }
+    if key in special:
+        return special[key]
+    if ord("A") <= key <= ord("Z"):
+        return chr(key).lower()
+    if ord("0") <= key <= ord("9"):
+        return chr(key)
+    f1 = int(Qt.Key.Key_F1)
+    if f1 <= key <= f1 + 23:
+        return f"f{key - f1 + 1}"
+    return None
+
 
 class ShortcutTab(QWidget):
     def __init__(self, controller: Controller, window: "MainWindow"):
@@ -1366,6 +1430,7 @@ class ShortcutTab(QWidget):
         self.controller = controller
         self.window = window
         self._loading = False
+        self._capturing = False
         layout = _page_layout(self)
 
         intro = _muted_label(
@@ -1394,11 +1459,18 @@ class ShortcutTab(QWidget):
             "Modifiers: ctrl, shift, alt, super; main key: letter, number, space, F-key, etc."
         )
         self.binding_edit.returnPressed.connect(self._apply_binding)
+        self.capture_btn = QPushButton("Capture…")
+        self.capture_btn.setToolTip(
+            "Click, then press the key combination you want to use. Press Esc to cancel."
+        )
+        self.capture_btn.clicked.connect(self._start_capture)
+        self.capture_btn.installEventFilter(self)
         self.apply_btn = QPushButton("Apply")
         self.apply_btn.clicked.connect(self._apply_binding)
         self.reset_btn = QPushButton("Default")
         self.reset_btn.clicked.connect(self._reset_binding)
         binding_row.addWidget(self.binding_edit, 1)
+        binding_row.addWidget(self.capture_btn)
         binding_row.addWidget(self.apply_btn)
         binding_row.addWidget(self.reset_btn)
         _add_setting_row(shortcut_body, "Shortcut", binding_row, expand=True)
@@ -1567,12 +1639,15 @@ class ShortcutTab(QWidget):
             "color: #86c9a4; font-weight: 600;" if active else "color: #f87171; font-weight: 600;"
         )
 
+    def _show_binding_error(self, message: str) -> None:
+        self.binding_error.setText(message)
+        self.binding_error.show()
+
     def _apply_binding(self) -> None:
         try:
             parsed = parse_shortcut(self.binding_edit.text())
         except ShortcutError as exc:
-            self.binding_error.setText(str(exc))
-            self.binding_error.show()
+            self._show_binding_error(str(exc))
             return
         self.binding_error.hide()
         self.binding_edit.setText(parsed.canonical)
@@ -1582,6 +1657,93 @@ class ShortcutTab(QWidget):
     def _reset_binding(self) -> None:
         self.binding_edit.setText("ctrl+alt+space")
         self._apply_binding()
+
+    # ------------------------------------------------------- key capture
+    def eventFilter(self, obj, event) -> bool:  # noqa: N802 - Qt API name
+        if obj is self.capture_btn and self._capturing:
+            etype = event.type()
+            if etype == QEvent.Type.KeyPress:
+                self._handle_capture_key(event)
+                return True
+            if etype == QEvent.Type.KeyRelease:
+                return True
+            if etype == QEvent.Type.FocusOut:
+                self.cancel_capture()
+        return super().eventFilter(obj, event)
+
+    def hideEvent(self, event) -> None:  # noqa: N802 - Qt API name
+        if self._capturing:
+            self.cancel_capture()
+        super().hideEvent(event)
+
+    def _start_capture(self) -> None:
+        if self._capturing:
+            return
+        self._capturing = True
+        self.binding_error.hide()
+        self.controller.suspend_global_shortcuts()
+        self.binding_edit.setEnabled(False)
+        self.apply_btn.setEnabled(False)
+        self.reset_btn.setEnabled(False)
+        self.capture_btn.setText("Press keys… (Esc cancels)")
+        self.capture_btn.setFocus(Qt.FocusReason.OtherFocusReason)
+
+    def _end_capture(self) -> None:
+        if not self._capturing:
+            return
+        self._capturing = False
+        self.capture_btn.setText("Capture…")
+        self.binding_edit.setEnabled(True)
+        self.apply_btn.setEnabled(True)
+        self.reset_btn.setEnabled(True)
+        self.controller.resume_global_shortcuts()
+
+    def cancel_capture(self) -> None:
+        self._end_capture()
+
+    def _handle_capture_key(self, event) -> None:
+        key = int(event.key())
+        modifiers = event.modifiers()
+        if key in _CAPTURE_MODIFIER_KEYS:
+            return
+        mod_flags = (
+            Qt.KeyboardModifier.ControlModifier
+            | Qt.KeyboardModifier.AltModifier
+            | Qt.KeyboardModifier.ShiftModifier
+            | Qt.KeyboardModifier.MetaModifier
+        )
+        if key == int(Qt.Key.Key_Escape) and not (modifiers & mod_flags):
+            self.cancel_capture()
+            return
+        token = _qt_key_token(key)
+        if token is None:
+            self._end_capture()
+            self._show_binding_error(
+                "Unsupported key. Use a letter, number, F-key, space, or a standard "
+                "navigation/punctuation key."
+            )
+            return
+        parts: list[str] = []
+        if modifiers & Qt.KeyboardModifier.ControlModifier:
+            parts.append("ctrl")
+        if modifiers & Qt.KeyboardModifier.AltModifier:
+            parts.append("alt")
+        if modifiers & Qt.KeyboardModifier.ShiftModifier:
+            parts.append("shift")
+        if modifiers & Qt.KeyboardModifier.MetaModifier:
+            parts.append("super")
+        parts.append(token)
+        try:
+            parsed = parse_shortcut("+".join(parts))
+        except ShortcutError as exc:
+            self._end_capture()
+            self._show_binding_error(str(exc))
+            return
+        self.binding_error.hide()
+        self.binding_edit.setText(parsed.canonical)
+        self.controller.set_setting("transcribe_shortcut", parsed.canonical)
+        self._end_capture()
+        self._on_shortcut_status(self.controller.shortcut_status, self.controller.shortcut_active)
 
     def _on_activation_changed(self) -> None:
         if self._loading:
@@ -1962,11 +2124,22 @@ class DiagnosticsTab(QWidget):
 class MainWindow(QMainWindow):
     hide_to_tray = Signal(object)
 
-    def __init__(self, controller: Controller, tray_available: bool = False):
+    def __init__(
+        self,
+        controller: Controller,
+        tray_available: bool = False,
+        *,
+        background_enabled: bool | None = None,
+    ):
         super().__init__()
         apply_theme(QApplication.instance())
         self.controller = controller
-        self._tray_available = tray_available
+        self._tray_available = bool(tray_available)
+        self._background_enabled = (
+            self._tray_available
+            if background_enabled is None
+            else bool(background_enabled)
+        )
         self._last_state = IDLE
         self._shutdown = False
 
@@ -2139,6 +2312,7 @@ class MainWindow(QMainWindow):
         if self._shutdown:
             return
         self._shutdown = True
+        self.shortcut_tab.cancel_capture()
         connections = (
             (self.controller.state_changed, self._on_state_changed),
             (self.controller.transcript_ready, self._on_transcript),
@@ -2165,7 +2339,7 @@ class MainWindow(QMainWindow):
                 tab.window = None
 
     def closeEvent(self, event) -> None:  # noqa: N802 - Qt API name
-        if self._tray_available and self.controller.settings.get("show_tray"):
+        if self._background_enabled and self.controller.settings.get("show_tray"):
             event.ignore()
             self.hide()
             self.hide_to_tray.emit(self)

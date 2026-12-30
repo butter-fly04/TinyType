@@ -39,6 +39,9 @@ set -- /usr/bin/tinytype \
        /usr/bin/wl-copy \
        /usr/bin/wl-paste \
        /usr/bin/kwtype \
+       /usr/lib/alsa-lib/libasound_module_conf_pulse.so \
+       /usr/lib/alsa-lib/libasound_module_ctl_pulse.so \
+       /usr/lib/alsa-lib/libasound_module_pcm_pulse.so \
        /usr/lib/libQt6Core.so* \
        /usr/lib/libQt6Gui.so* \
        /usr/lib/libQt6Widgets.so* \
@@ -143,6 +146,15 @@ test -x ./AppDir/bin/wl-copy
 test -x ./AppDir/bin/wl-paste
 test -x ./AppDir/bin/kwtype
 test -x ./AppDir/bin/python3
+# ALSA's bundled config loads the Pulse/PipeWire plugin modules from
+# AppDir/lib/alsa-lib. Keep conf_pulse/ctl_pulse/pcm_pulse together so the
+# AppImage fallback does not fail with "Unknown PCM default" on systems whose
+# default ALSA device routes through PulseAudio/PipeWire.
+ls ./AppDir/lib/alsa-lib/libasound_module_conf_pulse.so >/dev/null
+ls ./AppDir/lib/alsa-lib/libasound_module_ctl_pulse.so >/dev/null
+ls ./AppDir/lib/alsa-lib/libasound_module_pcm_pulse.so >/dev/null
+test -f ./AppDir/share/alsa/alsa.conf.d/99-pulseaudio-default.conf
+grep -q 'type pulse' ./AppDir/share/alsa/alsa.conf.d/99-pulseaudio-default.conf
 ls ./AppDir/lib/libQt6Core.so* >/dev/null
 ls ./AppDir/lib/libQt6Gui.so* >/dev/null
 ls ./AppDir/lib/libQt6Widgets.so* >/dev/null

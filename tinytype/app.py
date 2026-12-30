@@ -104,6 +104,7 @@ class Controller(QObject):
         self._shortcut_queue: queue.Queue[tuple[bool, float]] = queue.Queue()
         self._shortcut_listener: global_shortcut.X11ShortcutListener | None = None
         self._shortcuts_enabled = False
+        self._shortcut_suspended = False
         self._shortcut_key_down = False
         self._shortcut_locked = False
         self._shortcut_pressed_at = 0.0
@@ -253,7 +254,11 @@ class Controller(QObject):
         self.setting_changed.emit(key, value)
         if key == "model_path":
             self.selection_changed.emit(self.selected_model())
-        elif key == "transcribe_shortcut" and self._shortcuts_enabled:
+        elif (
+            key == "transcribe_shortcut"
+            and self._shortcuts_enabled
+            and not self._shortcut_suspended
+        ):
             if before != value:
                 self.apply_global_shortcut()
         elif key in ("shortcut_activation", "hold_threshold_ms") and self._shortcuts_enabled:
@@ -278,9 +283,26 @@ class Controller(QObject):
         self._shortcuts_enabled = True
         self.apply_global_shortcut()
 
+    def suspend_global_shortcuts(self) -> None:
+        """Release the global grab while the UI captures a new key binding."""
+        self._shortcut_suspended = True
+        self._stop_shortcut_listener()
+        if self._shortcuts_enabled:
+            self._set_shortcut_status(
+                "Global shortcut paused while capturing a new shortcut", False
+            )
+
+    def resume_global_shortcuts(self) -> None:
+        """Restore the global grab after shortcut capture finishes or cancels."""
+        if not self._shortcut_suspended:
+            return
+        self._shortcut_suspended = False
+        if self._shortcuts_enabled:
+            self.apply_global_shortcut()
+
     def apply_global_shortcut(self) -> None:
         self._stop_shortcut_listener()
-        if not self._shortcuts_enabled:
+        if not self._shortcuts_enabled or self._shortcut_suspended:
             return
         binding = str(self.settings.get("transcribe_shortcut") or "").strip()
         if not binding:
@@ -689,6 +711,7 @@ class Controller(QObject):
 
     def shutdown(self) -> None:
         self._shortcuts_enabled = False
+        self._shortcut_suspended = False
         self._stop_shortcut_listener()
         self._timer.stop()
         self._unload_timer.stop()
@@ -728,14 +751,29 @@ def _configure_platform_theme() -> None:
 class WindowManager:
     """Own the main window only while it is visible.
 
-    Closing to the tray destroys the whole widget tree; showing the app again
-    builds a fresh window from the resident controller and settings.  Starting
-    minimized never imports or constructs the main window at all.
+    Closing to the background/tray destroys the whole widget tree; showing the
+    app again builds a fresh window from the resident controller and settings.
+    Starting minimized never imports or constructs the main window at all.
+    ``background_enabled`` is independent of whether a tray host actually
+    exists, so GNOME (which has no tray) still keeps running after the window
+    is closed.
     """
 
-    def __init__(self, controller: Controller, *, tray_available: bool, icon: QIcon):
+    def __init__(
+        self,
+        controller: Controller,
+        *,
+        tray_available: bool = False,
+        icon: QIcon,
+        background_enabled: bool | None = None,
+    ):
         self._controller = controller
-        self._tray_available = tray_available
+        self._tray_available = bool(tray_available)
+        self._background_enabled = (
+            self._tray_available
+            if background_enabled is None
+            else bool(background_enabled)
+        )
         self._icon = icon
         self._window = None
 
@@ -748,7 +786,11 @@ class WindowManager:
             from .ui.main_window import MainWindow
 
             self._controller.refresh_models()
-            window = MainWindow(self._controller, tray_available=self._tray_available)
+            window = MainWindow(
+                self._controller,
+                tray_available=self._tray_available,
+                background_enabled=self._background_enabled,
+            )
             window.setWindowIcon(self._icon)
             window.hide_to_tray.connect(self._on_hide_to_tray)
             self._window = window
@@ -808,6 +850,25 @@ def start_minimized_requested(args, settings: Settings) -> bool:
     )
 
 
+def should_start_minimized(args, settings: Settings) -> bool:
+    """Start minimized only when background residency is enabled."""
+    return start_minimized_requested(args, settings) and background_mode_enabled(
+        args, settings
+    )
+
+
+def background_mode_enabled(args, settings: Settings) -> bool:
+    """Whether closing the window should keep TinyType running in background.
+
+    This deliberately does not depend on a system tray host: GNOME has no tray
+    by default, but keeping the app alive for the global shortcut and the
+    single-instance ``--show`` command is still useful.  ``--no-tray`` explicitly
+    disables background residency; turning off "Show the system tray icon"
+    keeps the previous behaviour of quitting on close.
+    """
+    return not getattr(args, "no_tray", False) and bool(settings.get("show_tray"))
+
+
 def run_gui(args) -> int:
     set_process_name("tinytype")
     _configure_platform_theme()
@@ -825,12 +886,14 @@ def run_gui(args) -> int:
     clipboard, bridge = _make_clipboard()
     controller = Controller(settings=settings, clipboard=clipboard)
 
-    tray_ok = (
-        not getattr(args, "no_tray", False)
-        and settings.get("show_tray")
-        and QSystemTrayIcon.isSystemTrayAvailable()
+    background_enabled = background_mode_enabled(args, settings)
+    tray_ok = background_enabled and QSystemTrayIcon.isSystemTrayAvailable()
+    window = WindowManager(
+        controller,
+        tray_available=tray_ok,
+        background_enabled=background_enabled,
+        icon=app_icon,
     )
-    window = WindowManager(controller, tray_available=tray_ok, icon=app_icon)
 
     # --- single instance --------------------------------------------------
     server = CommandServer(controller.command_queue.put)
@@ -941,7 +1004,7 @@ def run_gui(args) -> int:
     # Startup status reflects the real state (e.g. "select a model").
     controller.state_changed.emit(controller.state, controller.status)
 
-    minimized = start_minimized_requested(args, settings) and tray_ok
+    minimized = should_start_minimized(args, settings)
     if not minimized:
         window.show_and_raise()
     elif tray is not None:

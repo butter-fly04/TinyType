@@ -233,3 +233,13 @@ KDE Wayland without dotool/ydotool/wtype. Direct typing still uses the external 
       in code; accent fixed to teal `#00d3b8`), updated smoke test/docs, and added workflow artifact/release
       publishing. AppImage smoke-tested with TinyASR and Sherpa transcription, helper tools,
       offscreen GUI startup and extract-and-run fallback.
+- [x] **M19 Settings persistence, ALSA plugins, GNOME background & shortcut capture** —
+      fixed boolean settings being reset by the int branch in `Settings.load()`;
+      bundle `libasound_module_conf_pulse.so`, `ctl_pulse.so` and `pcm_pulse.so`
+      with the PulseAudio ALSA config so `arecord` works in the AppImage on
+      PulseAudio/PipeWire desktops; keep background residency and start-minimized
+      independent of tray-host availability (fixes closing on GNOME, where
+      `--show` or a relaunch reopens the window); added a **Capture…** button in
+      the Shortcut tab that pauses the global grab, captures a key combination,
+      validates/normalizes it and reports inline errors (Escape/focus loss
+      cancels).

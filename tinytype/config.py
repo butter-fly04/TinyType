@@ -193,9 +193,12 @@ class Settings:
                     if key in data:
                         data[key] = value
             # Basic type repair so a hand-edited file cannot crash the app.
+            # Check bool before int: bool is a subclass of int, so valid
+            # booleans must not fall through to the integer branch.
             for key, default in default_settings().items():
-                if isinstance(default, bool) and not isinstance(data[key], bool):
-                    data[key] = default
+                if isinstance(default, bool):
+                    if not isinstance(data[key], bool):
+                        data[key] = default
                 elif isinstance(default, int):
                     if isinstance(data[key], bool) or not isinstance(data[key], (int, float)):
                         data[key] = default

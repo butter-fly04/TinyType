@@ -66,6 +66,40 @@ def test_roundtrip_and_type_repair(tmp_path):
         s3.get("unknown_key")
 
 
+def test_all_boolean_settings_roundtrip(tmp_path):
+    path = tmp_path / "settings.json"
+    s = Settings(path)
+    bool_keys = [
+        key for key, value in default_settings().items() if isinstance(value, bool)
+    ]
+    assert bool_keys
+    # Flip every boolean away from its default and verify a fresh load keeps it.
+    changed = {key: not default_settings()[key] for key in bool_keys}
+    s.update(changed)
+    s2 = Settings(path)
+    assert {key: s2.get(key) for key in bool_keys} == changed
+
+    # Saving through the UI-style set() path also persists booleans.
+    s2.set("append_trailing_space", True)
+    s2.set("auto_submit", False)
+    s2.set("start_minimized", True)
+    s2.set("show_tray", False)
+    s3 = Settings(path)
+    assert s3.get("append_trailing_space") is True
+    assert s3.get("auto_submit") is False
+    assert s3.get("start_minimized") is True
+    assert s3.get("show_tray") is False
+
+    # A corrupt boolean is still repaired to the default.
+    raw = json.loads(path.read_text())
+    raw["auto_submit"] = 1
+    raw["show_tray"] = "yes"
+    path.write_text(json.dumps(raw))
+    s4 = Settings(path)
+    assert s4.get("auto_submit") is False
+    assert s4.get("show_tray") is True
+
+
 def test_standard_xdg_paths(tmp_path, monkeypatch):
     monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
