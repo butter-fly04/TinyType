@@ -1,8 +1,6 @@
 # TinyType
 
-Offline voice typing for Linux desktops (Wayland and X11). Press a shortcut,
-speak, press it again, and the transcript is typed or pasted into the focused
-application.
+TinyType is a Tiny and very fast and accurate offline voice typing tool for Linux desktops (Wayland and X11) with 75 languages that runs on any device even without a GPU, and uses very little memory that you will barely notice, while performing better than over 10 times of it's sized tools, thanks to [TinyASR](https://huggingface.co/TelegramMessenger/TinyASR). See the [benchmarks](https://dkaraush.github.io/tinyasr/benchmark.html)
 
 TinyType uses:
 
@@ -304,33 +302,6 @@ Shortcut and app defaults:
 legacy alias), `show_tray = true`, `autostart_enabled = false`,
 `model_unload_timeout = min5`.
 
-## UI style
-
-The Qt Widgets UI keeps TinyType's structure and behaviour with a narrow left
-sidebar containing the
-TinyType mark, the warm dark palette (`#2c2b29` background, muted grey text),
-uppercase section headings above one bordered card per section, hairline
-dividers between rows, compact control radii and Fusion-drawn inputs/tables.
-Settings are not boxed individually; each section is a single bordered card.
-
-The Model page's models table fills its card edge-to-edge with no inner border
-of its own, shows twelve rows before scrolling internally, and marks the
-active installed model with an accent check indicator plus bold text. There is
-no “Selected model: …” line below the list; the row itself is the selection.
-Installed and downloadable models share the same table, separated by a hairline
-divider and an uppercase **Not installed** section header, with full-row hover
-highlighting and inline download progress/cancel instead of a separate
-download dialog. The Keyboard shortcut instructions expand to fit all of their
-text without an inner scrollbar.
-
-The accent is a fixed **teal** (`#00d3b8` with `#007a70` for filled primary
-actions). It highlights the active sidebar item, primary buttons (Start
-Recording, Download Selected), checkboxes, focus borders, progress bars,
-selection indicators and control hover/focus states.
-
-Model downloads are merged into the Model page list, and no new features (for
-example model accuracy ratings) were added. See `PLAN.md` for implementation
-notes and current limitations.
 
 ## Not included (v1)
 
