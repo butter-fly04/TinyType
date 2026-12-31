@@ -41,7 +41,7 @@ def test_version(capsys):
         cli.main(["--version"])
     out = capsys.readouterr().out
     assert exc.value.code == 0
-    assert out.strip() == "tinytype 0.1.0"
+    assert out.strip() == "tinytype 0.2.0"
 
 
 def test_list_models_text_and_json(isolated_env, capsys):

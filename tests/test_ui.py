@@ -715,7 +715,7 @@ def test_window_construction_tabs_and_settings_persistence(qapp, tmp_path):
         # --- Diagnostics tab ------------------------------------------
         dt = window.diagnostics_tab
         text = dt.view.toPlainText()
-        assert "TinyType 0.1.0" in text
+        assert "TinyType 0.2.0" in text
         assert "Session:" in text
         assert "Tools:" in text
         assert "wl-copy" in text and "arecord" in text and "PyAV" in text
