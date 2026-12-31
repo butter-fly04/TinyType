@@ -16,7 +16,7 @@ from PySide6.QtCore import QObject, QTimer, Signal
 from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import QApplication, QSystemTrayIcon
 
-from . import audio, global_shortcut, models, paste
+from . import audio, global_shortcut, models, paste, portal_shortcut
 from .config import APP_NAME, MODEL_UNLOAD_SECONDS, VERSION, Settings
 from .qt_clipboard import QtClipboard, QtClipboardBridge
 from .recognizer import RecognizerEngine, _trim_native_heap
@@ -105,10 +105,17 @@ class Controller(QObject):
         self._current_audio: Path | None = None
         self._model_last_activity = time.monotonic()
 
-        # Global shortcut state. One listener per active action:
-        # "transcribe", "next_language" and "next_model".
+        # Global shortcut state. One X11 listener per active action:
+        # "transcribe", "next_language" and "next_model"; on Wayland the
+        # XDG Desktop Portal listener handles all bindings in one session.
         self._shortcut_queue: queue.Queue[tuple[str, bool, float]] = queue.Queue()
         self._shortcut_listeners: dict[str, global_shortcut.X11ShortcutListener] = {}
+        self._portal_listener: portal_shortcut.PortalShortcutListener | None = None
+        self._portal_control_queue: queue.Queue[tuple[int, str, object]] = queue.Queue()
+        self._portal_generation = 0
+        self._portal_bindings: dict[str, str] = {}
+        self._portal_active = False
+        self._portal_display = ""
         self._shortcuts_enabled = False
         self._shortcut_suspended = False
         self._shortcut_key_down = False
@@ -268,14 +275,22 @@ class Controller(QObject):
             if before != value:
                 self.apply_global_shortcut()
         elif key in ("shortcut_activation", "hold_threshold_ms") and self._shortcuts_enabled:
-            listener = self._shortcut_listener
-            if listener is not None and listener.running:
+            if self._portal_active:
                 mode = self._shortcut_activation()
                 self._set_shortcut_status(
-                    f"Global shortcut active: {listener.parsed.canonical} "
+                    f"Global shortcut active via Wayland portal: {self._portal_display} "
                     f"({self._shortcut_mode_label(mode)})",
                     True,
                 )
+            else:
+                listener = self._shortcut_listener
+                if listener is not None and listener.running:
+                    mode = self._shortcut_activation()
+                    self._set_shortcut_status(
+                        f"Global shortcut active: {listener.parsed.canonical} "
+                        f"({self._shortcut_mode_label(mode)})",
+                        True,
+                    )
         elif key == "show_tray":
             self.tray_visibility_changed.emit(bool(value))
 
@@ -329,43 +344,158 @@ class Controller(QObject):
         self._shortcut_listeners[action] = listener
         return listener
 
-    def apply_global_shortcut(self) -> None:
-        self._stop_shortcut_listeners()
-        if not self._shortcuts_enabled or self._shortcut_suspended:
-            return
-        binding = str(self.settings.get("transcribe_shortcut") or "").strip()
-        if not binding:
-            self._set_shortcut_status("Global shortcut disabled (no binding)", False)
-        else:
-            try:
-                listener = self._start_shortcut_listener("transcribe", binding)
-            except Exception as exc:  # noqa: BLE001
-                log.warning("Global shortcut unavailable: %s", exc)
-                message = f"Global shortcut unavailable: {exc}"
-                self._set_shortcut_status(message, False)
-                self.notification.emit("TinyType", message, True)
-            else:
-                mode = self._shortcut_activation()
-                self._set_shortcut_status(
-                    f"Global shortcut active: {listener.parsed.canonical} "
-                    f"({self._shortcut_mode_label(mode)})",
-                    True,
-                )
-                log.info("Global shortcut active: %s (%s)", listener.parsed.canonical, mode)
+    def _shortcut_bindings(self) -> dict[str, str]:
+        bindings: dict[str, str] = {}
+        primary = str(self.settings.get("transcribe_shortcut") or "").strip()
+        if primary:
+            bindings["transcribe"] = primary
+        for setting_key, action, _label in _SWITCH_SHORTCUTS:
+            binding = str(self.settings.get(setting_key) or "").strip()
+            if binding:
+                bindings[action] = binding
+        return bindings
 
-        for setting_key, action, label in _SWITCH_SHORTCUTS:
-            extra_binding = str(self.settings.get(setting_key) or "").strip()
-            if not extra_binding:
-                continue
+    def _prefer_portal_shortcuts(self) -> bool:
+        """Use XDG Desktop Portal on GNOME Wayland (where XWayland grabs fail).
+
+        KDE Wayland's XWayland XGrabKey path works today and needs no portal
+        prompt, so keep that default.  ``TINYTYPE_SHORTCUT_BACKEND=portal``
+        can force the portal for testing or other compositors.
+        """
+        override = os.environ.get("TINYTYPE_SHORTCUT_BACKEND", "").strip().lower()
+        if override == "portal":
+            return True
+        if override == "x11":
+            return False
+        return paste.is_gnome_wayland()
+
+    def _start_x11_shortcuts(
+        self,
+        bindings: dict[str, str],
+        *,
+        portal_error: str = "",
+    ) -> None:
+        primary_error = ""
+        primary_listener = None
+        for action, binding in bindings.items():
             try:
-                extra = self._start_shortcut_listener(action, extra_binding)
+                listener = self._start_shortcut_listener(action, binding)
             except Exception as exc:  # noqa: BLE001
-                log.warning("%s shortcut unavailable: %s", label, exc)
-                self.notification.emit(
-                    "TinyType", f"{label} shortcut unavailable: {exc}", True
-                )
+                if action == "transcribe":
+                    primary_error = str(exc)
+                    log.warning("Global shortcut unavailable: %s", exc)
+                else:
+                    label = dict(
+                        (a, l) for _k, a, l in _SWITCH_SHORTCUTS
+                    ).get(action, action)
+                    log.warning("%s shortcut unavailable: %s", label, exc)
+                    self.notification.emit(
+                        "TinyType", f"{label} shortcut unavailable: {exc}", True
+                    )
             else:
-                log.info("%s shortcut active: %s", label, extra.parsed.canonical)
+                if action == "transcribe":
+                    primary_listener = listener
+                log.info(
+                    "%s shortcut active: %s",
+                    "Global" if action == "transcribe" else action,
+                    listener.parsed.canonical,
+                )
+
+        if primary_listener is not None:
+            mode = self._shortcut_activation()
+            suffix = " — X11 fallback" if portal_error else ""
+            if portal_error:
+                log.warning(
+                    "Wayland portal shortcuts unavailable (%s); using X11 fallback",
+                    portal_error,
+                )
+            self._set_shortcut_status(
+                f"Global shortcut active: {primary_listener.parsed.canonical} "
+                f"({self._shortcut_mode_label(mode)}){suffix}",
+                True,
+            )
+            return
+
+        if "transcribe" in bindings:
+            message = f"Global shortcut unavailable: {primary_error}"
+            if portal_error:
+                message = (
+                    f"Global shortcut unavailable: {primary_error} "
+                    f"(Wayland portal: {portal_error})"
+                )
+            self._set_shortcut_status(message, False)
+            self.notification.emit("TinyType", message, True)
+            return
+
+        # No primary binding; optional shortcuts alone don't activate a
+        # recording shortcut.
+        self._set_shortcut_status("Global shortcut disabled (no binding)", False)
+
+    def _start_portal_shortcuts(self, bindings: dict[str, str]) -> None:
+        self._portal_generation += 1
+        generation = self._portal_generation
+
+        def on_event(action: str, pressed: bool, at: float) -> None:
+            self._on_global_shortcut_event(action, pressed, at)
+
+        def on_control(kind: str, payload: object) -> None:
+            self._portal_control_queue.put(
+                (generation, str(kind), payload)
+            )
+
+        self._portal_bindings = dict(bindings)
+        self._portal_active = False
+        self._portal_display = ""
+        try:
+            listener = portal_shortcut.PortalShortcutListener(
+                bindings, on_event, on_control
+            )
+            self._portal_listener = listener
+            listener.start()
+        except Exception as exc:  # noqa: BLE001
+            log.warning("Could not start Wayland portal shortcuts: %s", exc)
+            self._portal_listener = None
+            self._portal_generation += 1
+            self._start_x11_shortcuts(
+                bindings, portal_error=str(exc) or exc.__class__.__name__
+            )
+            return
+        self._set_shortcut_status(
+            "Connecting to Wayland desktop portal…", False
+        )
+
+    def _handle_portal_ready(self, bound: object) -> None:
+        primary_binding = self._portal_bindings.get("transcribe", "")
+        display = ""
+        if isinstance(bound, dict):
+            display = str(bound.get("transcribe") or "").strip()
+        if not display and primary_binding:
+            try:
+                display = x11.parse_shortcut(primary_binding).canonical
+            except Exception:  # noqa: BLE001
+                display = primary_binding
+        self._portal_active = bool(primary_binding)
+        self._portal_display = display or "enabled"
+        if primary_binding:
+            mode = self._shortcut_activation()
+            self._set_shortcut_status(
+                f"Global shortcut active via Wayland portal: {self._portal_display} "
+                f"({self._shortcut_mode_label(mode)})",
+                True,
+            )
+            log.info(
+                "Global shortcut active via Wayland portal: %s (%s)",
+                self._portal_display,
+                mode,
+            )
+        else:
+            self._set_shortcut_status("Global shortcut disabled (no binding)", False)
+
+    def _handle_portal_failure(self, message: str) -> None:
+        bindings = dict(self._portal_bindings)
+        self._portal_bindings = {}
+        self._stop_portal_listener()
+        self._start_x11_shortcuts(bindings, portal_error=message)
 
     @staticmethod
     def _shortcut_mode_label(mode: str) -> str:
@@ -380,6 +510,17 @@ class Controller(QObject):
         self.shortcut_active = active
         self.shortcut_status_changed.emit(message, active)
 
+    def _stop_portal_listener(self) -> None:
+        self._portal_generation += 1
+        self._portal_active = False
+        self._portal_display = ""
+        listener, self._portal_listener = self._portal_listener, None
+        if listener is not None:
+            try:
+                listener.stop()
+            except Exception as exc:  # noqa: BLE001
+                log.warning("Error stopping Wayland portal listener: %s", exc)
+
     def _stop_shortcut_listeners(self) -> None:
         listeners, self._shortcut_listeners = self._shortcut_listeners, {}
         for action, listener in listeners.items():
@@ -387,12 +528,39 @@ class Controller(QObject):
                 listener.stop()
             except Exception as exc:  # noqa: BLE001
                 log.warning("Error stopping %s shortcut listener: %s", action, exc)
+        self._stop_portal_listener()
+
+    def apply_global_shortcut(self) -> None:
+        self._stop_shortcut_listeners()
+        if not self._shortcuts_enabled or self._shortcut_suspended:
+            return
+        bindings = self._shortcut_bindings()
+        if not bindings:
+            self._set_shortcut_status("Global shortcut disabled (no binding)", False)
+            return
+        if self._prefer_portal_shortcuts():
+            self._start_portal_shortcuts(bindings)
+        else:
+            self._start_x11_shortcuts(bindings)
 
     def _on_global_shortcut_event(self, action: str, pressed: bool, at: float) -> None:
         # Runs on the listener thread; the Qt thread drains this queue.
         self._shortcut_queue.put((str(action), bool(pressed), float(at)))
 
     def process_shortcut_events(self, limit: int = 32) -> None:
+        for _ in range(limit):
+            try:
+                generation, kind, payload = self._portal_control_queue.get_nowait()
+            except queue.Empty:
+                break
+            if generation != self._portal_generation:
+                continue
+            if kind == "waiting":
+                self._set_shortcut_status(str(payload), False)
+            elif kind == "ready":
+                self._handle_portal_ready(payload)
+            elif kind == "failed":
+                self._handle_portal_failure(str(payload))
         for _ in range(limit):
             try:
                 action, pressed, at = self._shortcut_queue.get_nowait()

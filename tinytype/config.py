@@ -18,7 +18,7 @@ import time
 from pathlib import Path
 
 APP_NAME = "tinytype"
-VERSION = "0.2.0"
+VERSION = "1.0.0"
 
 # Paste methods.
 PASTE_METHODS = ("shift_insert", "ctrl_v", "ctrl_shift_v", "direct", "external_script", "none")

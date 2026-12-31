@@ -32,6 +32,7 @@ def test_anylinux_dependency_recipe_installs_runtime_and_builds_kwtype():
     assert "tinyasr==0.2.0" in script
     assert "sherpa-onnx==1.13.8" in script
     assert "sherpa-onnx-core==1.13.8" in script
+    assert "dbus-next==0.2.3" in script
     assert "--no-deps" in script
     assert "tinytype.svg" in script
     assert "tinytype.desktop" in script
@@ -82,6 +83,7 @@ def test_anylinux_appimage_recipe_bundles_python_qt_and_helpers():
         "sherpa_onnx",
         "numpy",
         "platformdirs",
+        "dbus_next",
         "quick-sharun \"$@\"",
         "quick-sharun --make-appimage",
         "quick-sharun --test",
@@ -91,6 +93,11 @@ def test_anylinux_appimage_recipe_bundles_python_qt_and_helpers():
     assert 'numpy/_typing/__init__.py' in script
     assert 'rm -rf "$SITE_DEPLOYED/numpy/f2py"' in script
     assert '"$SITE_DEPLOYED/numpy/_typing"' not in script
+    # dbus_next is pure Python; keep its package and metadata for the
+    # Wayland GlobalShortcuts portal backend.
+    assert "dbus_next|dbus_next-*.dist-info" in script
+    assert 'dbus_next/aio/message_bus.py' in script
+    assert "dbus-next>=0.2.3" in (ROOT / "pyproject.toml").read_text()
     # Native FFmpeg libs come from ffmpeg-mini; no ffmpeg CLI is bundled.
     assert "/usr/bin/ffmpeg" not in script
     assert ":z" not in script and ":Z" not in script

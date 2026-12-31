@@ -16,17 +16,25 @@ transcript is typed/pasted into the focused app.
 - **Linux text input & clipboard** — clipboard save/restore (including PRIMARY),
   direct typing helpers, X11 XTest fallback and D-Bus/Wayland support implemented in
   Python.
-- **Shortcuts** — TinyType grabs its shortcut through X11/XWayland (`XGrabKey` on the
-  root window), which works under KDE Wayland without desktop configuration. Default is
-  `ctrl+alt+space`, with activation modes `push_to_talk` (default), `hold_or_toggle`
-  and `toggle`, plus `hold_threshold_ms = 300`. If the key is already grabbed by another
-  program, TinyType reports the conflict instead of stealing it. Optional
-  `next_language_shortcut` and `next_model_shortcut` bindings (disabled by default)
-  cycle Auto/supported languages and installed models while idle; the same actions
-  are available as `--next-language` / `--next-model` for Wayland desktop shortcuts.
-  Fallback: desktop-environment commands `tinytype --toggle-transcription` / `--cancel`
-  (or `pkill -USR2 -n tinytype`) forwarded over the single-instance Unix socket for pure
-  Wayland.
+- **Shortcuts** — On GNOME Wayland TinyType uses the XDG Desktop Portal
+  `org.freedesktop.portal.GlobalShortcuts` API (`dbus_next` over the session D-Bus),
+  which reports press/release as `Activated`/`Deactivated` so push-to-talk works even
+  though GNOME blocks XWayland key grabbing; the desktop shows its shortcut
+  setup/confirmation dialog automatically. Elsewhere it grabs the shortcut through
+  X11/XWayland (`XGrabKey` on the root window), which works under KDE Wayland without
+  desktop configuration; portal failure on GNOME falls back to X11 and reports both
+  errors if neither works. `TINYTYPE_SHORTCUT_BACKEND=portal|x11` forces a backend for
+  testing. Default is `ctrl+alt+space`, with activation modes `push_to_talk`
+  (default), `hold_or_toggle` and `toggle`, plus `hold_threshold_ms = 300`. If the key
+  is already grabbed by another program, TinyType reports the conflict instead of
+  stealing it. Optional `next_language_shortcut` and `next_model_shortcut` bindings
+  (disabled by default) cycle Auto/supported languages and installed models while
+  idle; the same actions are available as `--next-language` / `--next-model` for
+  Wayland desktop shortcuts. Fallback: desktop-environment commands
+  `tinytype --toggle-transcription` / `--cancel` (or `pkill -USR2 -n tinytype`)
+  forwarded over the single-instance Unix socket for pure Wayland. Those desktop
+  custom-shortcut commands only receive key presses, so they toggle; GNOME Wayland
+  users should use the built-in portal shortcut for hold-to-record push-to-talk.
 - **State**: recording is done with `arecord` (16 kHz mono S16_LE), like Local-ASR.
   Transcription runs in a worker thread after recording stops; no live overlay yet.
 
@@ -37,7 +45,7 @@ transcript is typed/pasted into the focused app.
 | `src-tauri/src/clipboard.rs` (`try_send_key_combo_linux`, `try_direct_typing_linux`, `type_text_via_*`, `send_key_combo_via_*`, `paste_via_clipboard`, `paste_as_configured`, ydotool syntax detection) | `tinytype/paste.py` |
 | `src-tauri/src/primary_selection.rs` | `tinytype/paste.py` (`WaylandClipboard` primary helpers) |
 | `src-tauri/src/input.rs` (`send_paste_*`, `send_return_key`, enigo X11/XTest fallback) | `tinytype/paste.py`, `tinytype/x11.py` (XTest via ctypes libX11/libXtst) |
-| `src-tauri/src/shortcut/` + `transcription_coordinator.rs` (XGrabKey/Tauri global shortcut, activation modes) | `tinytype/global_shortcut.py`, `tinytype/x11.py`, `tinytype/app.py` |
+| `src-tauri/src/shortcut/` + `transcription_coordinator.rs` (XGrabKey/Tauri global shortcut, activation modes) | `tinytype/global_shortcut.py`, `tinytype/x11.py`, `tinytype/app.py`, `tinytype/portal_shortcut.py` |
 | `src-tauri/src/utils.rs` (`is_wayland`, `is_kde_wayland`, `is_gnome_wayland`) | `tinytype/paste.py` |
 | `src-tauri/src/signal_handle.rs` (SIGUSR2 only on Linux) | `tinytype/app.py` + `tinytype/single_instance.py` |
 | `src-tauri/src/cli.rs` / `lib.rs` single-instance forwarding | `tinytype/cli.py` + `tinytype/single_instance.py` |
@@ -256,3 +264,19 @@ KDE Wayland without dotool/ydotool/wtype. Direct typing still uses the external 
       notify with the new choice. Added `--next-language` / `--next-model` CLI and
       single-instance fallback commands, Model-tab combo sync from external language
       changes, docs and regression tests.
+- [x] **M21 Wayland push-to-talk via XDG GlobalShortcuts portal** — added a
+      pure-Python `dbus_next` portal backend (`tinytype/portal_shortcut.py`) that
+      registers the app id, creates a GlobalShortcuts session, binds the recording and
+      optional language/model shortcuts (with Shortcuts XDG `preferred_trigger` hints)
+      and reports `Activated`/`Deactivated` edges into the Controller on the Qt thread.
+      On GNOME Wayland this is preferred automatically so the desktop portal shows the
+      setup/confirmation UI and push-to-talk works despite GNOME blocking XWayland
+      `XGrabKey`; KDE Wayland keeps the existing X11/XWayland path, and
+      `TINYTYPE_SHORTCUT_BACKEND=portal|x11` overrides selection. Portal
+      cancellation/failure falls back to X11 and reports both failures when neither
+      works; status/notification text, Shortcut-tab and README instructions explain
+      the portal setup and clarify that desktop custom-shortcut fallback commands are
+      toggle-only. Bundled `dbus-next==0.2.3` in `pyproject.toml` and the AnyLinux
+      recipe (retained by the site-packages pruning and sanity-checked in the AppImage
+      build), added unit/controller/packaging tests. Version bumped to **1.0.0** for
+      this milestone.

@@ -153,6 +153,11 @@ packaging/smoke-test.sh dist/TinyType-*.AppImage
   push-to-talk: hold to record, release to stop), plus `hold_or_toggle` and
   `toggle` modes, a configurable hold threshold (default 300 ms),
   and ready-to-copy fallback commands for KDE Plasma, GNOME and Sway/Hyprland.
+  On GNOME Wayland the built-in shortcut uses the XDG Desktop Portal
+  GlobalShortcuts API (`Activated` starts recording, `Deactivated` stops and
+  transcribes), so the desktop shows its shortcut setup/confirmation dialog
+  and push-to-talk works even though GNOME blocks XWayland key grabbing.
+  Elsewhere the shortcut is grabbed via the X11/XWayland root window.
   Click **Capture…** and press any key combination to record a binding instead
   of typing it; press Escape or click elsewhere to cancel. The existing global
   grabs are paused while capturing so a current shortcut cannot trigger
@@ -225,6 +230,10 @@ forwarded over the single-instance Unix socket
 - Cancel: `tinytype --cancel` (or `/path/to/TinyType-*.AppImage --cancel`)
 - Next language: `tinytype --next-language`
 - Next model: `tinytype --next-model`
+
+These fallback commands only receive a key-press trigger from desktop
+custom-shortcut settings, so the recording command toggles. On GNOME Wayland
+use the built-in portal shortcut for hold-to-record push-to-talk instead.
 
 If TinyType is not running yet, `--toggle-transcription` starts it and begins
 recording. `--cancel` with nothing running does nothing. The process name is

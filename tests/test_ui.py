@@ -715,7 +715,7 @@ def test_window_construction_tabs_and_settings_persistence(qapp, tmp_path):
         # --- Diagnostics tab ------------------------------------------
         dt = window.diagnostics_tab
         text = dt.view.toPlainText()
-        assert "TinyType 0.2.0" in text
+        assert "TinyType 1.0.0" in text
         assert "Session:" in text
         assert "Tools:" in text
         assert "wl-copy" in text and "arecord" in text and "PyAV" in text
@@ -1330,6 +1330,264 @@ def test_controller_shortcut_listener_lifecycle(qapp, tmp_path, monkeypatch):
     assert "unavailable" in controller2.shortcut_status
     assert "already in use" in controller2.shortcut_status
     assert notes and notes[-1][1] is True
+
+
+def test_controller_portal_shortcut_ready_events_and_lifecycle(
+    qapp, tmp_path, monkeypatch
+):
+    scan = tmp_path / "models"
+    tiny = make_tiny_model(scan, "a.tzf")
+    whisper = make_whisper_model(scan)
+    settings = make_settings(tmp_path, str(whisper.resolve()))
+    settings.set("next_language_shortcut", "ctrl+alt+l")
+    settings.set("next_model_shortcut", "ctrl+alt+m")
+    controller, engine, recorder, pasted, _ = make_controller(
+        tmp_path, settings=settings
+    )
+    statuses = []
+    controller.shortcut_status_changed.connect(
+        lambda message, active: statuses.append((message, active))
+    )
+
+    class FakePortalListener:
+        created = []
+
+        def __init__(self, bindings, callback, control_callback=None):
+            self.bindings = dict(bindings)
+            self.callback = callback
+            self.control_callback = control_callback
+            self.started = False
+            self.stopped = False
+            FakePortalListener.created.append(self)
+
+        def start(self):
+            self.started = True
+
+        def stop(self):
+            self.stopped = True
+
+        @property
+        def running(self):
+            return self.started and not self.stopped
+
+        def control(self, kind, payload):
+            self.control_callback(kind, payload)
+
+        def event(self, action, pressed, at):
+            self.callback(action, pressed, at)
+
+    class UnexpectedX11Listener:
+        def __init__(self, *args, **kwargs):
+            raise AssertionError("portal backend should be preferred on GNOME Wayland")
+
+    monkeypatch.delenv("TINYTYPE_SHORTCUT_BACKEND", raising=False)
+    monkeypatch.setattr(app_module.paste, "is_gnome_wayland", lambda: True)
+    monkeypatch.setattr(
+        app_module.portal_shortcut, "PortalShortcutListener", FakePortalListener
+    )
+    monkeypatch.setattr(
+        app_module.global_shortcut, "X11ShortcutListener", UnexpectedX11Listener
+    )
+
+    controller.start_global_shortcuts()
+    assert len(FakePortalListener.created) == 1
+    portal = FakePortalListener.created[0]
+    assert portal.started is True
+    assert portal.bindings == {
+        "transcribe": "ctrl+alt+space",
+        "next_language": "ctrl+alt+l",
+        "next_model": "ctrl+alt+m",
+    }
+    assert "portal" in controller.shortcut_status.lower()
+    assert controller.shortcut_active is False
+
+    portal.control("waiting", "Waiting for Wayland desktop portal shortcut permission…")
+    controller.process_shortcut_events()
+    assert "Waiting for Wayland desktop portal" in controller.shortcut_status
+    assert controller.shortcut_active is False
+
+    portal.control(
+        "ready",
+        {
+            "transcribe": "CTRL+ALT+space",
+            "next_language": "CTRL+ALT+L",
+            "next_model": "CTRL+ALT+M",
+        },
+    )
+    controller.process_shortcut_events()
+    assert controller.shortcut_active is True
+    assert "via Wayland portal" in controller.shortcut_status
+    assert "CTRL+ALT+space" in controller.shortcut_status
+    assert "hold to record" in controller.shortcut_status
+    assert statuses[-1][1] is True
+
+    # Changing the activation mode updates the portal status without restarting.
+    controller.set_setting("shortcut_activation", "toggle")
+    assert len(FakePortalListener.created) == 1
+    assert "via Wayland portal" in controller.shortcut_status
+    assert "press to start/stop" in controller.shortcut_status
+    controller.set_setting("shortcut_activation", "push_to_talk")
+    assert "hold to record" in controller.shortcut_status
+
+    # Activated starts recording and Deactivated stops/transcribes.
+    portal.event("transcribe", True, 10.0)
+    assert controller.state == IDLE  # queued from the portal thread
+    controller.process_shortcut_events()
+    assert controller.state == RECORDING
+    assert recorder.started is True
+    portal.event("transcribe", False, 10.2)
+    controller.process_shortcut_events()
+    assert controller.state == TRANSCRIBING
+    assert wait_until(qapp, lambda: controller.state == IDLE)
+    assert len(pasted) == 1
+
+    # Optional switching shortcuts work through the same portal session.
+    portal.event("next_language", True, 20.0)
+    controller.process_shortcut_events()
+    assert settings.get("language") == models.WHISPER_LANGUAGES[0]
+    language = settings.get("language")
+    portal.event("next_language", False, 20.1)
+    controller.process_shortcut_events()
+    assert settings.get("language") == language
+    portal.event("next_model", True, 21.0)
+    controller.process_shortcut_events()
+    assert settings.get("model_path") == str(tiny.resolve())
+
+    # Capture suspension closes the portal session; resume creates a new one.
+    controller.suspend_global_shortcuts()
+    assert portal.stopped is True
+    assert "paused" in controller.shortcut_status
+    assert controller.shortcut_active is False
+    controller.resume_global_shortcuts()
+    assert len(FakePortalListener.created) == 2
+    portal2 = FakePortalListener.created[1]
+    assert portal2.started is True
+    assert portal2.bindings["transcribe"] == "ctrl+alt+space"
+
+    controller.set_setting("transcribe_shortcut", "ctrl+shift+f9")
+    assert portal2.stopped is True
+    assert len(FakePortalListener.created) == 3
+    portal3 = FakePortalListener.created[2]
+    assert portal3.bindings["transcribe"] == "ctrl+shift+f9"
+
+    controller.shutdown()
+    assert portal3.stopped is True
+
+
+def test_controller_portal_failure_falls_back_to_x11(qapp, tmp_path, monkeypatch):
+    import tinytype.x11 as x11
+
+    model = make_tiny_model(tmp_path / "models")
+    settings = make_settings(tmp_path, str(model.resolve()))
+    controller, engine, recorder, pasted, _ = make_controller(
+        tmp_path, settings=settings
+    )
+
+    class FakePortalListener:
+        created = []
+
+        def __init__(self, bindings, callback, control_callback=None):
+            self.bindings = dict(bindings)
+            self.callback = callback
+            self.control_callback = control_callback
+            self.started = False
+            self.stopped = False
+            FakePortalListener.created.append(self)
+
+        def start(self):
+            self.started = True
+
+        def stop(self):
+            self.stopped = True
+
+        def fail(self, message):
+            self.control_callback("failed", message)
+
+    class FakeX11Listener:
+        created = []
+
+        def __init__(self, binding, callback):
+            self.parsed = x11.parse_shortcut(binding)
+            self.callback = callback
+            self.started = False
+            self.stopped = False
+            FakeX11Listener.created.append(self)
+
+        def start(self):
+            self.started = True
+
+        def stop(self):
+            self.stopped = True
+
+        @property
+        def running(self):
+            return self.started and not self.stopped
+
+    monkeypatch.setenv("TINYTYPE_SHORTCUT_BACKEND", "portal")
+    monkeypatch.setattr(
+        app_module.portal_shortcut, "PortalShortcutListener", FakePortalListener
+    )
+    monkeypatch.setattr(
+        app_module.global_shortcut, "X11ShortcutListener", FakeX11Listener
+    )
+
+    controller.start_global_shortcuts()
+    assert len(FakePortalListener.created) == 1
+    portal = FakePortalListener.created[0]
+    portal.fail("dialog dismissed")
+    controller.process_shortcut_events()
+    assert portal.stopped is True
+    assert len(FakeX11Listener.created) == 1
+    fallback = FakeX11Listener.created[0]
+    assert fallback.started is True
+    assert fallback.parsed.canonical == "ctrl+alt+space"
+    assert controller.shortcut_active is True
+    assert "X11 fallback" in controller.shortcut_status
+    controller.shutdown()
+    assert fallback.stopped is True
+
+    # If both portal and X11 fail, report both errors and notify the user.
+    settings2 = make_settings(tmp_path / "bothfail", str(model.resolve()))
+    controller2, _, _, _, _ = make_controller(
+        tmp_path / "bothfail", settings=settings2
+    )
+    notes = []
+    controller2.notification.connect(lambda t, m, e: notes.append((m, e)))
+
+    class FailingX11Listener:
+        def __init__(self, binding, callback):
+            raise app_module.global_shortcut.x11.ShortcutError("already grabbed")
+
+    monkeypatch.setattr(
+        app_module.global_shortcut, "X11ShortcutListener", FailingX11Listener
+    )
+    controller2.start_global_shortcuts()
+    portal2 = FakePortalListener.created[-1]
+    portal2.fail("portal unavailable")
+    controller2.process_shortcut_events()
+    assert portal2.stopped is True
+    assert controller2.shortcut_active is False
+    assert "unavailable" in controller2.shortcut_status
+    assert "already grabbed" in controller2.shortcut_status
+    assert "portal unavailable" in controller2.shortcut_status
+    assert notes and notes[-1][1] is True
+    controller2.shutdown()
+
+
+def test_controller_shortcut_backend_selection(qapp, tmp_path, monkeypatch):
+    controller, _, _, _, _ = make_controller(tmp_path)
+    monkeypatch.delenv("TINYTYPE_SHORTCUT_BACKEND", raising=False)
+    monkeypatch.setattr(app_module.paste, "is_gnome_wayland", lambda: True)
+    assert controller._prefer_portal_shortcuts() is True
+    monkeypatch.setattr(app_module.paste, "is_gnome_wayland", lambda: False)
+    assert controller._prefer_portal_shortcuts() is False
+    monkeypatch.setenv("TINYTYPE_SHORTCUT_BACKEND", "portal")
+    assert controller._prefer_portal_shortcuts() is True
+    monkeypatch.setenv("TINYTYPE_SHORTCUT_BACKEND", " PORTAL ")
+    assert controller._prefer_portal_shortcuts() is True
+    monkeypatch.setenv("TINYTYPE_SHORTCUT_BACKEND", "x11")
+    monkeypatch.setattr(app_module.paste, "is_gnome_wayland", lambda: True)
+    assert controller._prefer_portal_shortcuts() is False
 
 
 def test_controller_switch_shortcut_listeners_cycle_and_suspend(

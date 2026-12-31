@@ -9,7 +9,7 @@ ROOT="$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)"
 cd "$ROOT"
 
 VERSION="$(sed -n 's/^VERSION = "\(.*\)"/\1/p' tinytype/config.py | head -n 1)"
-VERSION="${VERSION:-0.2.0}"
+VERSION="${VERSION:-1.0.0}"
 echo "$VERSION" > ~/version
 
 echo "Installing package dependencies..."
@@ -70,7 +70,8 @@ python -m pip install \
 	--prefix=/usr \
 	tinyasr==0.2.0 \
 	sherpa-onnx==1.13.8 \
-	sherpa-onnx-core==1.13.8
+	sherpa-onnx-core==1.13.8 \
+	dbus-next==0.2.3
 
 python -m pip install \
 	--break-system-packages \

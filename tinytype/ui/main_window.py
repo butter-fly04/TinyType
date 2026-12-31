@@ -1944,12 +1944,16 @@ class ShortcutTab(QWidget):
         self.instructions.setHtml(
             f"""
             <h3>Built-in global shortcut</h3>
-            <p>The shortcut at the top of this tab is grabbed directly on the X11/XWayland
-               root window, so it works while any app has focus. Press and hold it to
-               record; release to stop (or tap to toggle depending on Activation). If
-               another program already owns the key, TinyType reports the conflict instead
-               of stealing it — choose a free combination such as <b>Ctrl+Alt+Space</b> or
-               close the other program.</p>
+            <p>On GNOME Wayland TinyType uses the XDG Desktop Portal
+               <i>GlobalShortcuts</i> API: the desktop asks you to confirm or choose the
+               shortcut the first time, then tells TinyType when the key is pressed
+               (<i>Activated</i>) and released (<i>Deactivated</i>). That makes
+               push-to-talk work while any app has focus, which XWayland key grabbing
+               cannot do on GNOME. Elsewhere the shortcut is grabbed directly on the
+               X11/XWayland root window. Press and hold it to record; release to stop (or
+               tap to toggle depending on Activation). If another program already owns the
+               key, TinyType reports the conflict instead of stealing it — choose a free
+               combination such as <b>Ctrl+Alt+Space</b> or close the other program.</p>
             <h3>Switching language and model</h3>
             <p>The optional <b>Next language</b> and <b>Next model</b> shortcuts cycle
                through Auto / the selected model's languages and through installed models.
@@ -1975,6 +1979,9 @@ class ShortcutTab(QWidget):
               <li>Name: <b>Toggle TinyType</b>; Command: <code>{toggle_cmd}</code>; click <i>Set Shortcut…</i> and press a key.</li>
               <li>Add another entry for Cancel with <code>{cancel_cmd}</code>.</li>
             </ol>
+            <p>GNOME custom shortcuts only run a command when the key is pressed, so these
+               fallback commands toggle. For hold-to-record push-to-talk, use the built-in
+               portal shortcut above instead.</p>
             <h3>Fallback: Sway / Hyprland / other Wayland compositors</h3>
             <p>Bind the same command in your compositor config, for example:<br>
                <code>bindsym $mod+space exec {escape_html(toggle_cmd)}</code><br>

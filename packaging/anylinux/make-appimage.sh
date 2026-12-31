@@ -89,6 +89,7 @@ for entry in "$SITE_DEPLOYED"/*; do
 		numpy|numpy.libs|numpy-*.dist-info|\
 		av|av.libs|av-*.dist-info|\
 		platformdirs|platformdirs-*.dist-info|\
+		dbus_next|dbus_next-*.dist-info|\
 		PySide6|PySide6-*.dist-info|shiboken6|shiboken6-*.dist-info|shiboken6.egg-info)
 			;;
 		*)
@@ -175,6 +176,7 @@ ls "$SITE_DEPLOYED"/sherpa_onnx/lib/libonnxruntime.so* >/dev/null
 ls "$SITE_DEPLOYED"/av/_core*.so >/dev/null
 test -f "$SITE_DEPLOYED/numpy/__init__.py"
 test -f "$SITE_DEPLOYED/numpy/_typing/__init__.py"
+test -f "$SITE_DEPLOYED/dbus_next/aio/message_bus.py"
 test -f "$SITE_DEPLOYED/PySide6/QtCore.abi3.so"
 test -f "$SITE_DEPLOYED/PySide6/QtGui.abi3.so"
 test -f "$SITE_DEPLOYED/PySide6/QtWidgets.abi3.so"
