@@ -45,7 +45,9 @@ _SWITCH_SHORTCUTS = (
 
 # Actions bound directly through the desktop GlobalShortcuts portal from the
 # Shortcut tab's fallback Apply buttons.  These use distinct portal IDs so a
-# fallback toggle remains distinct from the built-in push-to-talk action.
+# fallback binding remains distinct from the built-in shortcut.  The portal
+# sends press and release edges, so the fallback recording binding follows
+# the configured Activation mode.
 _FALLBACK_ACTIONS = {
     "toggle": {
         "portal_id": "fallback_toggle",
@@ -703,12 +705,14 @@ class Controller(QObject):
             if action == "transcribe":
                 self.handle_shortcut_event(pressed, at)
             elif action in _FALLBACK_PORTAL_ACTIONS:
-                if pressed:
-                    fallback = _FALLBACK_PORTAL_ACTIONS[action]
-                    if fallback == "toggle":
-                        self.toggle()
-                    else:
-                        self._handle_switch_shortcut(fallback)
+                fallback = _FALLBACK_PORTAL_ACTIONS[action]
+                if fallback == "toggle":
+                    # The portal reports Activated/Deactivated as press/release
+                    # edges, so the fallback recording binding follows the
+                    # same activation mode as the built-in shortcut.
+                    self.handle_shortcut_event(pressed, at)
+                elif pressed:
+                    self._handle_switch_shortcut(fallback)
             elif pressed:
                 self._handle_switch_shortcut(action)
 

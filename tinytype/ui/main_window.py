@@ -1548,7 +1548,8 @@ class ShortcutTab(QWidget):
             "<b>Fallback: desktop-environment commands.</b> Use these if the built-in "
             "global shortcut is unavailable (for example on pure Wayland without "
             "XWayland) or if you prefer the desktop to own the key. <b>Apply</b> opens "
-            "the desktop shortcut dialog directly; no manual shortcut setup is needed "
+            "the desktop shortcut dialog directly and receives press/release edges, "
+            "so it follows the Activation mode; no manual shortcut setup is needed "
             "where the GlobalShortcuts portal is available."
         )
         fallback_note.setTextFormat(Qt.TextFormat.RichText)
@@ -2008,7 +2009,8 @@ class ShortcutTab(QWidget):
                <code>{next_model_cmd}</code></p>
             <h3>Fallback: KDE Plasma (Wayland or X11)</h3>
             <p>Click <b>Apply</b> above to open the desktop shortcut dialog and bind
-               the action directly. To add it manually instead, open
+               the action directly; KDE's portal binding sends press and release edges,
+               so it follows the Activation mode. To add it manually instead, open
                <i>System Settings → Keyboard → Shortcuts</i>, click
                <i>Add New… → Command or Script…</i> (or <i>Edit → Add → Command or
                Script</i>), name it <b>Toggle TinyType</b>, set the command to
@@ -2021,10 +2023,12 @@ class ShortcutTab(QWidget):
                (or <i>Keyboard → View and Customize Shortcuts → Custom Shortcuts</i>),
                click <b>+</b>, name it <b>Toggle TinyType</b>, set the command to
                <code>{toggle_cmd}</code>, and click <i>Set Shortcut…</i> to press a key.</p>
-            <p>GNOME custom shortcuts only run a command when the key is pressed, so
-               the command toggles (press the same shortcut again to stop). For
-               hold-to-record push-to-talk, use the built-in portal shortcut above
-               instead.</p>
+            <p>Manual GNOME custom shortcuts only run a command when the key is
+               pressed, so a manually bound command toggles (press the same shortcut
+               again to stop). The <b>Apply</b> buttons instead bind through the
+               desktop GlobalShortcuts portal, which receives press and release edges
+               and follows the Activation mode above. For hold-to-record push-to-talk,
+               use <b>Apply</b> or the built-in portal shortcut above.</p>
             <h3>Fallback: Sway / Hyprland / other Wayland compositors</h3>
             <p>Bind the same command in your compositor config, for example:<br>
                <code>bindsym $mod+space exec {escape_html(toggle_cmd)}</code><br>

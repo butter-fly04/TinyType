@@ -1638,17 +1638,48 @@ def test_controller_fallback_shortcuts_bind_through_portal(
     )
     assert listener.stopped is False
 
-    # Fallback toggle acts on press and ignores release.
+    # Fallback recording follows the activation mode through portal edges.
+    # Default push-to-talk: Activated starts, Deactivated stops/transcribes.
     listener.event("fallback_toggle", True, 1.0)
     controller.process_shortcut_events()
     assert controller.state == RECORDING
+    assert "release" in controller.status
     listener.event("fallback_toggle", False, 1.1)
-    controller.process_shortcut_events()
-    assert controller.state == RECORDING
-    listener.event("fallback_toggle", True, 2.0)
     controller.process_shortcut_events()
     assert controller.state == TRANSCRIBING
     assert wait_until(qapp, lambda: controller.state == IDLE)
+    assert len(pasted) == 1
+
+    # Toggle: press starts, release is ignored, next press stops.
+    controller.set_setting("shortcut_activation", "toggle")
+    listener.event("fallback_toggle", True, 2.0)
+    controller.process_shortcut_events()
+    assert controller.state == RECORDING
+    listener.event("fallback_toggle", False, 2.1)
+    controller.process_shortcut_events()
+    assert controller.state == RECORDING
+    listener.event("fallback_toggle", True, 3.0)
+    controller.process_shortcut_events()
+    assert controller.state == TRANSCRIBING
+    assert wait_until(qapp, lambda: controller.state == IDLE)
+    assert len(pasted) == 2
+
+    # Hold-or-toggle: a short tap locks recording, next press stops.
+    controller.set_setting("shortcut_activation", "hold_or_toggle")
+    controller.set_setting("hold_threshold_ms", 300)
+    listener.event("fallback_toggle", True, 4.0)
+    controller.process_shortcut_events()
+    assert controller.state == RECORDING
+    listener.event("fallback_toggle", False, 4.1)
+    controller.process_shortcut_events()
+    assert controller.state == RECORDING
+    assert "press the shortcut again" in controller.status
+    listener.event("fallback_toggle", True, 5.0)
+    controller.process_shortcut_events()
+    assert controller.state == TRANSCRIBING
+    assert wait_until(qapp, lambda: controller.state == IDLE)
+    assert len(pasted) == 3
+    controller.set_setting("shortcut_activation", "push_to_talk")
 
     # Next language binds and cycles through the same mechanism.
     controller.apply_fallback_shortcut("next_language")

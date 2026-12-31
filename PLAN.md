@@ -286,4 +286,7 @@ KDE Wayland without dotool/ydotool/wtype. Direct typing still uses the external 
       recording, Next language and Next model that bind those actions directly through
       the desktop GlobalShortcuts portal dialog (same popup as GNOME's built-in
       shortcut), keep the binding session alive, report inline status, and retain
-      **Copy** for manual/Portal-less setups. Corrected version to **0.3.0**.
+      **Copy** for manual/Portal-less setups. The fallback recording binding routes
+      portal Activated/Deactivated edges through the shared activation logic, so
+      push-to-talk, hold-or-toggle, and toggle modes all work for it. Corrected
+      version to **0.3.0**.

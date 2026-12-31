@@ -160,8 +160,10 @@ packaging/smoke-test.sh dist/TinyType-*.AppImage
   Elsewhere the shortcut is grabbed via the X11/XWayland root window.
   Each fallback row also has an **Apply** button that binds that action
   directly through the desktop GlobalShortcuts dialog, so users do not need
-  to edit desktop shortcut settings manually; **Copy** remains available for
-  compositors without portal support.
+  to edit desktop shortcut settings manually. Portal bindings receive
+  press/release edges, so the fallback recording shortcut follows the
+  configured **Activation** mode (push-to-talk, hold-or-toggle, or toggle).
+  **Copy** remains available for compositors without portal support.
   Click **Capture…** and press any key combination to record a binding instead
   of typing it; press Escape or click elsewhere to cancel. The existing global
   grabs are paused while capturing so a current shortcut cannot trigger
@@ -234,11 +236,11 @@ forwarded over the single-instance Unix socket
 - Next language: `tinytype --next-language`
 - Next model: `tinytype --next-model`
 
-These fallback commands only receive a key-press trigger from desktop
-custom-shortcut settings, so the recording command toggles: press the same
-shortcut again to stop. On GNOME Wayland use the built-in portal shortcut for
-hold-to-record push-to-talk instead. Clicking **Apply** on a fallback row binds
-it through the desktop GlobalShortcuts dialog directly.
+Manually bound desktop custom shortcuts only receive a key-press trigger, so
+the recording command toggles: press the same shortcut again to stop. Clicking
+**Apply** on a fallback row instead binds it directly through the desktop
+GlobalShortcuts portal, which sends press and release events; that binding
+follows the configured Activation mode, including hold-to-record push-to-talk.
 
 If TinyType is not running yet, `--toggle-transcription` starts it and begins
 recording. `--cancel` remains available from the CLI and app Cancel button.
