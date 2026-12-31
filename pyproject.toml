@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "tinytype"
-version = "1.0.0"
+version = "0.3.0"
 description = "Offline voice typing for Linux with TinyASR and Sherpa ONNX models"
 readme = "README.md"
 license = "GPL-3.0-or-later"

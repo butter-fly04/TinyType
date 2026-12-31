@@ -39,6 +39,9 @@ DESCRIPTIONS = {
     "transcribe": "Start/stop voice recording (push-to-talk)",
     "next_language": "Switch to the next language",
     "next_model": "Switch to the next model",
+    "fallback_toggle": "Toggle voice recording",
+    "fallback_next_language": "Switch to the next language",
+    "fallback_next_model": "Switch to the next model",
 }
 
 # Shortcuts XDG specification modifier names mapped from TinyType's canonical

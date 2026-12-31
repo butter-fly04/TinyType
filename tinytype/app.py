@@ -43,6 +43,33 @@ _SWITCH_SHORTCUTS = (
     ("next_model_shortcut", "next_model", "Next model"),
 )
 
+# Actions bound directly through the desktop GlobalShortcuts portal from the
+# Shortcut tab's fallback Apply buttons.  These use distinct portal IDs so a
+# fallback toggle remains distinct from the built-in push-to-talk action.
+_FALLBACK_ACTIONS = {
+    "toggle": {
+        "portal_id": "fallback_toggle",
+        "label": "Toggle recording",
+        "setting": "transcribe_shortcut",
+        "default": "ctrl+alt+space",
+    },
+    "next_language": {
+        "portal_id": "fallback_next_language",
+        "label": "Next language",
+        "setting": "next_language_shortcut",
+        "default": "ctrl+alt+l",
+    },
+    "next_model": {
+        "portal_id": "fallback_next_model",
+        "label": "Next model",
+        "setting": "next_model_shortcut",
+        "default": "ctrl+alt+m",
+    },
+}
+_FALLBACK_PORTAL_ACTIONS = {
+    info["portal_id"]: action for action, info in _FALLBACK_ACTIONS.items()
+}
+
 
 def set_process_name(name: str = "tinytype") -> None:
     """Set /proc/self/comm so ``pkill -USR2 -n tinytype`` can find the app.
@@ -72,6 +99,7 @@ class Controller(QObject):
     quit_requested = Signal()
     job_finished = Signal(object)
     shortcut_status_changed = Signal(str, bool)  # message, is_active
+    fallback_shortcut_status = Signal(str, str, str)  # action, state, message
     tray_visibility_changed = Signal(bool)
     setting_changed = Signal(str, object)  # setting key, new value
 
@@ -116,6 +144,9 @@ class Controller(QObject):
         self._portal_bindings: dict[str, str] = {}
         self._portal_active = False
         self._portal_display = ""
+        self._fallback_portal_listeners: dict[str, portal_shortcut.PortalShortcutListener] = {}
+        self._fallback_portal_queue: queue.Queue[tuple[str, int, str, object]] = queue.Queue()
+        self._fallback_portal_generations: dict[str, int] = {}
         self._shortcuts_enabled = False
         self._shortcut_suspended = False
         self._shortcut_key_down = False
@@ -543,6 +574,72 @@ class Controller(QObject):
         else:
             self._start_x11_shortcuts(bindings)
 
+    def _next_fallback_generation(self, action: str) -> int:
+        generation = self._fallback_portal_generations.get(action, 0) + 1
+        self._fallback_portal_generations[action] = generation
+        return generation
+
+    def _stop_fallback_portal_listener(self, action: str) -> None:
+        self._next_fallback_generation(action)
+        listener = self._fallback_portal_listeners.pop(action, None)
+        if listener is not None:
+            try:
+                listener.stop()
+            except Exception as exc:  # noqa: BLE001
+                log.warning(
+                    "Error stopping fallback portal listener for %s: %s", action, exc
+                )
+
+    def _stop_fallback_portal_listeners(self) -> None:
+        for action in list(self._fallback_portal_listeners):
+            self._stop_fallback_portal_listener(action)
+
+    def apply_fallback_shortcut(self, action: str) -> None:
+        """Bind a fallback command directly through the desktop portal.
+
+        The desktop shows its normal shortcut dialog (the same GlobalShortcuts
+        prompt used for the built-in shortcut on GNOME), so users do not have
+        to edit desktop settings manually.  The session stays alive until the
+        app exits or the user applies the same row again.
+        """
+        info = _FALLBACK_ACTIONS.get(action)
+        if info is None:
+            return
+        label = str(info["label"])
+        portal_action = str(info["portal_id"])
+        binding = str(self.settings.get(info["setting"]) or "").strip()
+        if not binding:
+            binding = str(info["default"])
+
+        self._stop_fallback_portal_listener(action)
+        generation = self._next_fallback_generation(action)
+
+        def on_event(action_id: str, pressed: bool, at: float) -> None:
+            self._on_global_shortcut_event(action_id, pressed, at)
+
+        def on_control(kind: str, payload: object) -> None:
+            self._fallback_portal_queue.put(
+                (action, generation, str(kind), payload)
+            )
+
+        try:
+            listener = portal_shortcut.PortalShortcutListener(
+                {portal_action: binding}, on_event, on_control
+            )
+            self._fallback_portal_listeners[action] = listener
+            listener.start()
+        except Exception as exc:  # noqa: BLE001
+            self._fallback_portal_listeners.pop(action, None)
+            message = f"Could not add {label} shortcut: {exc}"
+            log.warning("Could not bind fallback shortcut via portal: %s", exc)
+            self.fallback_shortcut_status.emit(action, "failed", message)
+            return
+        self.fallback_shortcut_status.emit(
+            action,
+            "waiting",
+            f"Opening the desktop shortcut dialog for {label}…",
+        )
+
     def _on_global_shortcut_event(self, action: str, pressed: bool, at: float) -> None:
         # Runs on the listener thread; the Qt thread drains this queue.
         self._shortcut_queue.put((str(action), bool(pressed), float(at)))
@@ -563,11 +660,55 @@ class Controller(QObject):
                 self._handle_portal_failure(str(payload))
         for _ in range(limit):
             try:
+                action, generation, kind, payload = (
+                    self._fallback_portal_queue.get_nowait()
+                )
+            except queue.Empty:
+                break
+            if generation != self._fallback_portal_generations.get(action, 0):
+                continue
+            info = _FALLBACK_ACTIONS.get(action)
+            if info is None:
+                continue
+            label = str(info["label"])
+            if kind == "waiting":
+                self.fallback_shortcut_status.emit(
+                    action,
+                    "waiting",
+                    f"Waiting for the desktop shortcut dialog to confirm {label}…",
+                )
+            elif kind == "ready":
+                display = ""
+                if isinstance(payload, dict):
+                    display = str(payload.get(info["portal_id"]) or "").strip()
+                suffix = f": {display}" if display else ""
+                self.fallback_shortcut_status.emit(
+                    action,
+                    "ready",
+                    f"{label} shortcut added via desktop portal{suffix}",
+                )
+            elif kind == "failed":
+                self._stop_fallback_portal_listener(action)
+                message = (
+                    f"Could not add {label} shortcut: {payload}. "
+                    "Use Copy to add it manually."
+                )
+                log.warning("Fallback shortcut %s failed: %s", action, payload)
+                self.fallback_shortcut_status.emit(action, "failed", message)
+        for _ in range(limit):
+            try:
                 action, pressed, at = self._shortcut_queue.get_nowait()
             except queue.Empty:
                 break
             if action == "transcribe":
                 self.handle_shortcut_event(pressed, at)
+            elif action in _FALLBACK_PORTAL_ACTIONS:
+                if pressed:
+                    fallback = _FALLBACK_PORTAL_ACTIONS[action]
+                    if fallback == "toggle":
+                        self.toggle()
+                    else:
+                        self._handle_switch_shortcut(fallback)
             elif pressed:
                 self._handle_switch_shortcut(action)
 
@@ -1015,6 +1156,7 @@ class Controller(QObject):
         self._shortcuts_enabled = False
         self._shortcut_suspended = False
         self._stop_shortcut_listeners()
+        self._stop_fallback_portal_listeners()
         self._timer.stop()
         self._unload_timer.stop()
         if self.recorder is not None:

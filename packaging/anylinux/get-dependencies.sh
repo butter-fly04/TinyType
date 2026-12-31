@@ -9,7 +9,7 @@ ROOT="$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)"
 cd "$ROOT"
 
 VERSION="$(sed -n 's/^VERSION = "\(.*\)"/\1/p' tinytype/config.py | head -n 1)"
-VERSION="${VERSION:-1.0.0}"
+VERSION="${VERSION:-0.3.0}"
 echo "$VERSION" > ~/version
 
 echo "Installing package dependencies..."

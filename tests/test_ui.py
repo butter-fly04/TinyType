@@ -705,7 +705,10 @@ def test_window_construction_tabs_and_settings_persistence(qapp, tmp_path):
         # --- Shortcut tab ---------------------------------------------
         st = window.shortcut_tab
         assert st.toggle_edit.text().endswith("--toggle-transcription")
-        assert st.cancel_edit.text().endswith("--cancel")
+        assert st.toggle_apply_btn.text() == "Apply"
+        assert st.next_language_apply_btn.text() == "Apply"
+        assert st.next_model_apply_btn.text() == "Apply"
+        assert not hasattr(st, "cancel_edit")
         assert st.signal_edit.text() == "pkill -USR2 -n tinytype"
         assert "KDE Plasma" in st.instructions.toPlainText()
         assert "GNOME" in st.instructions.toPlainText()
@@ -715,7 +718,7 @@ def test_window_construction_tabs_and_settings_persistence(qapp, tmp_path):
         # --- Diagnostics tab ------------------------------------------
         dt = window.diagnostics_tab
         text = dt.view.toPlainText()
-        assert "TinyType 1.0.0" in text
+        assert "TinyType 0.3.0" in text
         assert "Session:" in text
         assert "Tools:" in text
         assert "wl-copy" in text and "arecord" in text and "PyAV" in text
@@ -1574,6 +1577,123 @@ def test_controller_portal_failure_falls_back_to_x11(qapp, tmp_path, monkeypatch
     controller2.shutdown()
 
 
+def test_controller_fallback_shortcuts_bind_through_portal(
+    qapp, tmp_path, monkeypatch
+):
+    scan = tmp_path / "models"
+    tiny = make_tiny_model(scan, "a.tzf")
+    whisper = make_whisper_model(scan)
+    settings = make_settings(tmp_path, str(whisper.resolve()))
+    settings.set("next_language_shortcut", "ctrl+alt+l")
+    settings.set("next_model_shortcut", "ctrl+alt+m")
+    controller, engine, recorder, pasted, _ = make_controller(
+        tmp_path, settings=settings
+    )
+    statuses = []
+    controller.fallback_shortcut_status.connect(
+        lambda action, state, message: statuses.append((action, state, message))
+    )
+
+    class FakePortalListener:
+        created = []
+
+        def __init__(self, bindings, callback, control_callback=None):
+            self.bindings = dict(bindings)
+            self.callback = callback
+            self.control_callback = control_callback
+            self.started = False
+            self.stopped = False
+            FakePortalListener.created.append(self)
+
+        def start(self):
+            self.started = True
+
+        def stop(self):
+            self.stopped = True
+
+        def control(self, kind, payload):
+            self.control_callback(kind, payload)
+
+        def event(self, action, pressed, at):
+            self.callback(action, pressed, at)
+
+    monkeypatch.setattr(
+        app_module.portal_shortcut, "PortalShortcutListener", FakePortalListener
+    )
+
+    controller.apply_fallback_shortcut("toggle")
+    listener = FakePortalListener.created[-1]
+    assert listener.started is True
+    assert listener.bindings == {"fallback_toggle": "ctrl+alt+space"}
+    assert statuses[-1][0:2] == ("toggle", "waiting")
+    listener.control("waiting", "Waiting for permission")
+    controller.process_shortcut_events()
+    assert statuses[-1][0:2] == ("toggle", "waiting")
+    listener.control("ready", {"fallback_toggle": "CTRL+ALT+space"})
+    controller.process_shortcut_events()
+    assert statuses[-1] == (
+        "toggle",
+        "ready",
+        "Toggle recording shortcut added via desktop portal: CTRL+ALT+space",
+    )
+    assert listener.stopped is False
+
+    # Fallback toggle acts on press and ignores release.
+    listener.event("fallback_toggle", True, 1.0)
+    controller.process_shortcut_events()
+    assert controller.state == RECORDING
+    listener.event("fallback_toggle", False, 1.1)
+    controller.process_shortcut_events()
+    assert controller.state == RECORDING
+    listener.event("fallback_toggle", True, 2.0)
+    controller.process_shortcut_events()
+    assert controller.state == TRANSCRIBING
+    assert wait_until(qapp, lambda: controller.state == IDLE)
+
+    # Next language binds and cycles through the same mechanism.
+    controller.apply_fallback_shortcut("next_language")
+    language_listener = FakePortalListener.created[-1]
+    assert language_listener.bindings == {"fallback_next_language": "ctrl+alt+l"}
+    language_listener.control(
+        "ready", {"fallback_next_language": "CTRL+ALT+L"}
+    )
+    controller.process_shortcut_events()
+    assert statuses[-1][0:2] == ("next_language", "ready")
+    language_listener.event("fallback_next_language", True, 3.0)
+    controller.process_shortcut_events()
+    assert settings.get("language") == models.WHISPER_LANGUAGES[0]
+
+    # Next model does the same for installed models.
+    controller.apply_fallback_shortcut("next_model")
+    model_listener = FakePortalListener.created[-1]
+    assert model_listener.bindings == {"fallback_next_model": "ctrl+alt+m"}
+    model_listener.control("ready", {"fallback_next_model": "CTRL+ALT+M"})
+    controller.process_shortcut_events()
+    assert statuses[-1][0:2] == ("next_model", "ready")
+    model_listener.event("fallback_next_model", True, 4.0)
+    controller.process_shortcut_events()
+    assert settings.get("model_path") == str(tiny.resolve())
+
+    # Applying again replaces the old portal session.
+    controller.apply_fallback_shortcut("toggle")
+    replacement = FakePortalListener.created[-1]
+    assert listener.stopped is True
+    assert replacement is not listener
+    assert replacement.started is True
+
+    # Failure reports inline and cleans up the failed session.
+    replacement.control("failed", "dialog dismissed")
+    controller.process_shortcut_events()
+    assert replacement.stopped is True
+    assert statuses[-1][0:2] == ("toggle", "failed")
+    assert "dialog dismissed" in statuses[-1][2]
+    assert "Copy" in statuses[-1][2]
+
+    controller.shutdown()
+    assert language_listener.stopped is True
+    assert model_listener.stopped is True
+
+
 def test_controller_shortcut_backend_selection(qapp, tmp_path, monkeypatch):
     controller, _, _, _, _ = make_controller(tmp_path)
     monkeypatch.delenv("TINYTYPE_SHORTCUT_BACKEND", raising=False)
@@ -1905,6 +2025,59 @@ def test_shortcut_capture_key_token_mapping():
     assert _qt_key_token(Qt.Key.Key_PageDown) == "pagedown"
     assert _qt_key_token(Qt.Key.Key_BracketLeft) == "bracketleft"
     assert _qt_key_token(Qt.Key.Key_unknown) is None
+
+
+def test_fallback_apply_buttons_bind_and_show_status(qapp, tmp_path, monkeypatch):
+    model = make_tiny_model(tmp_path / "models")
+    settings = make_settings(tmp_path, str(model.resolve()))
+    controller, engine, recorder, pasted, _ = make_controller(
+        tmp_path, settings=settings
+    )
+    window = MainWindow(controller, tray_available=False)
+    try:
+        st = window.shortcut_tab
+        assert not hasattr(st, "cancel_edit")
+        instructions = st.instructions.toPlainText()
+        assert "--cancel" not in instructions
+        assert "Cancel TinyType" not in instructions
+        assert "Click Apply above" in instructions
+
+        calls = []
+        monkeypatch.setattr(
+            app_module.Controller,
+            "apply_fallback_shortcut",
+            lambda self, action: calls.append(action),
+        )
+        st.toggle_apply_btn.click()
+        st.next_language_apply_btn.click()
+        st.next_model_apply_btn.click()
+        assert calls == ["toggle", "next_language", "next_model"]
+
+        st._on_fallback_shortcut_status(
+            "toggle", "waiting", "Opening the desktop shortcut dialog…"
+        )
+        assert st.toggle_apply_btn.isEnabled() is False
+        assert st.toggle_apply_btn.text() == "Waiting…"
+        assert st.fallback_status_label.isHidden() is False
+        assert "Opening" in st.fallback_status_label.text()
+
+        st._on_fallback_shortcut_status(
+            "toggle",
+            "ready",
+            "Toggle recording shortcut added via desktop portal: CTRL+ALT+space",
+        )
+        assert st.toggle_apply_btn.isEnabled() is True
+        assert st.toggle_apply_btn.text() == "Apply"
+        assert "added via desktop portal" in st.fallback_status_label.text()
+
+        st._on_fallback_shortcut_status(
+            "toggle", "failed", "Could not add Toggle recording shortcut: nope"
+        )
+        assert st.toggle_apply_btn.isEnabled() is True
+        assert "Could not add" in st.fallback_status_label.text()
+    finally:
+        window.close()
+        controller.shutdown()
 
 
 def test_shortcut_tab_and_easy_settings(qapp, tmp_path, monkeypatch):

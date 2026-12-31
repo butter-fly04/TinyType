@@ -158,6 +158,10 @@ packaging/smoke-test.sh dist/TinyType-*.AppImage
   transcribes), so the desktop shows its shortcut setup/confirmation dialog
   and push-to-talk works even though GNOME blocks XWayland key grabbing.
   Elsewhere the shortcut is grabbed via the X11/XWayland root window.
+  Each fallback row also has an **Apply** button that binds that action
+  directly through the desktop GlobalShortcuts dialog, so users do not need
+  to edit desktop shortcut settings manually; **Copy** remains available for
+  compositors without portal support.
   Click **Capture…** and press any key combination to record a binding instead
   of typing it; press Escape or click elsewhere to cancel. The existing global
   grabs are paused while capturing so a current shortcut cannot trigger
@@ -227,21 +231,23 @@ forwarded over the single-instance Unix socket
 
 - Toggle recording: `tinytype --toggle-transcription` (or
   `/path/to/TinyType-*.AppImage --toggle-transcription`)
-- Cancel: `tinytype --cancel` (or `/path/to/TinyType-*.AppImage --cancel`)
 - Next language: `tinytype --next-language`
 - Next model: `tinytype --next-model`
 
 These fallback commands only receive a key-press trigger from desktop
-custom-shortcut settings, so the recording command toggles. On GNOME Wayland
-use the built-in portal shortcut for hold-to-record push-to-talk instead.
+custom-shortcut settings, so the recording command toggles: press the same
+shortcut again to stop. On GNOME Wayland use the built-in portal shortcut for
+hold-to-record push-to-talk instead. Clicking **Apply** on a fallback row binds
+it through the desktop GlobalShortcuts dialog directly.
 
 If TinyType is not running yet, `--toggle-transcription` starts it and begins
-recording. `--cancel` with nothing running does nothing. The process name is
-set to `tinytype`, so `pkill -USR2 -n tinytype` also toggles recording.
-Launching `./run.sh` again while running shows the window.
+recording. `--cancel` remains available from the CLI and app Cancel button.
+The process name is set to `tinytype`, so `pkill -USR2 -n tinytype` also
+toggles recording. Launching `./run.sh` again while running shows the window.
 
-The **Shortcut** tab has exact fallback steps for KDE System Settings and
-GNOME Custom Shortcuts, plus copy buttons.
+The **Shortcut** tab has fallback steps for KDE System Settings and GNOME
+Custom Shortcuts, Apply buttons that open the desktop shortcut dialog, and
+copy buttons for manual setup.
 
 ## Required helper tools
 

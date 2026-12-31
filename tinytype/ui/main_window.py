@@ -1456,10 +1456,12 @@ class ShortcutTab(QWidget):
         layout = _page_layout(self)
 
         intro = _muted_label(
-            "<b>TinyType registers the global shortcut itself</b> using X11/XWayland "
-            "(XGrabKey), so you do not need to add a shortcut in desktop settings. The "
-            "default is <b>Ctrl+Alt+Space</b>. On a pure Wayland session without "
-            "XWayland, or if a key is already taken, use the fallback commands below."
+            "<b>TinyType registers the global shortcut itself</b> using the desktop "
+            "portal on GNOME Wayland or X11/XWayland (XGrabKey) elsewhere, so you do not "
+            "need to add a shortcut in desktop settings. The default is "
+            "<b>Ctrl+Alt+Space</b>. If the built-in shortcut is unavailable, use the "
+            "fallback commands below: <b>Apply</b> binds a shortcut directly through the "
+            "desktop shortcut dialog, or <b>Copy</b> lets you add it manually."
         )
         intro.setWordWrap(True)
         intro.setTextFormat(Qt.TextFormat.RichText)
@@ -1545,18 +1547,24 @@ class ShortcutTab(QWidget):
         fallback_note = _muted_label(
             "<b>Fallback: desktop-environment commands.</b> Use these if the built-in "
             "global shortcut is unavailable (for example on pure Wayland without "
-            "XWayland) or if you prefer the desktop to own the key."
+            "XWayland) or if you prefer the desktop to own the key. <b>Apply</b> opens "
+            "the desktop shortcut dialog directly; no manual shortcut setup is needed "
+            "where the GlobalShortcuts portal is available."
         )
         fallback_note.setTextFormat(Qt.TextFormat.RichText)
         layout.addWidget(fallback_note)
 
         fallback_section, fallback_body = _settings_section("FALLBACK COMMANDS")
+        self._fallback_buttons: dict[str, QPushButton] = {}
+
         self.toggle_edit = QLineEdit()
         self.toggle_edit.setReadOnly(True)
+        self.toggle_apply_btn = self._fallback_apply_button("toggle")
         self.toggle_copy_btn = QPushButton("Copy")
         row = QHBoxLayout()
         row.setSpacing(8)
         row.addWidget(self.toggle_edit, 1)
+        row.addWidget(self.toggle_apply_btn)
         row.addWidget(self.toggle_copy_btn)
         _add_setting_row(fallback_body, "Toggle recording", row, expand=True)
         self.toggle_copy_btn.clicked.connect(
@@ -1564,25 +1572,14 @@ class ShortcutTab(QWidget):
         )
         _add_divider(fallback_body)
 
-        self.cancel_edit = QLineEdit()
-        self.cancel_edit.setReadOnly(True)
-        self.cancel_copy_btn = QPushButton("Copy")
-        row = QHBoxLayout()
-        row.setSpacing(8)
-        row.addWidget(self.cancel_edit, 1)
-        row.addWidget(self.cancel_copy_btn)
-        _add_setting_row(fallback_body, "Cancel", row, expand=True)
-        self.cancel_copy_btn.clicked.connect(
-            lambda: _copy_to_clipboard(self.cancel_copy_btn, self.cancel_edit.text())
-        )
-        _add_divider(fallback_body)
-
         self.next_language_edit = QLineEdit()
         self.next_language_edit.setReadOnly(True)
+        self.next_language_apply_btn = self._fallback_apply_button("next_language")
         self.next_language_copy_btn = QPushButton("Copy")
         row = QHBoxLayout()
         row.setSpacing(8)
         row.addWidget(self.next_language_edit, 1)
+        row.addWidget(self.next_language_apply_btn)
         row.addWidget(self.next_language_copy_btn)
         _add_setting_row(fallback_body, "Next language", row, expand=True)
         self.next_language_copy_btn.clicked.connect(
@@ -1594,10 +1591,12 @@ class ShortcutTab(QWidget):
 
         self.next_model_edit = QLineEdit()
         self.next_model_edit.setReadOnly(True)
+        self.next_model_apply_btn = self._fallback_apply_button("next_model")
         self.next_model_copy_btn = QPushButton("Copy")
         row = QHBoxLayout()
         row.setSpacing(8)
         row.addWidget(self.next_model_edit, 1)
+        row.addWidget(self.next_model_apply_btn)
         row.addWidget(self.next_model_copy_btn)
         _add_setting_row(fallback_body, "Next model", row, expand=True)
         self.next_model_copy_btn.clicked.connect(
@@ -1617,6 +1616,10 @@ class ShortcutTab(QWidget):
             lambda: _copy_to_clipboard(self.signal_copy_btn, self.signal_edit.text())
         )
         layout.addWidget(fallback_section)
+        self.fallback_status_label = QLabel("")
+        self.fallback_status_label.setWordWrap(True)
+        self.fallback_status_label.hide()
+        layout.addWidget(self.fallback_status_label)
 
         self.instructions = QTextBrowser()
         self.instructions.setOpenExternalLinks(False)
@@ -1634,9 +1637,53 @@ class ShortcutTab(QWidget):
         self.activation_combo.currentIndexChanged.connect(self._on_activation_changed)
         self.hold_threshold_spin.valueChanged.connect(self._on_hold_threshold_changed)
         self.controller.shortcut_status_changed.connect(self._on_shortcut_status)
+        self.controller.fallback_shortcut_status.connect(
+            self._on_fallback_shortcut_status
+        )
 
         self.load_settings()
         self.refresh()
+
+    def _fallback_apply_button(self, action: str) -> QPushButton:
+        button = QPushButton("Apply")
+        button.setToolTip(
+            "Bind this fallback action directly through the desktop shortcut dialog."
+        )
+        button.clicked.connect(
+            lambda _checked=False, a=action: self._apply_fallback_shortcut(a)
+        )
+        self._fallback_buttons[action] = button
+        return button
+
+    def _apply_fallback_shortcut(self, action: str) -> None:
+        button = self._fallback_buttons.get(action)
+        if button is not None and not button.isEnabled():
+            return
+        self.controller.apply_fallback_shortcut(action)
+
+    def _on_fallback_shortcut_status(
+        self, action: str, state: str, message: str
+    ) -> None:
+        button = self._fallback_buttons.get(action)
+        if button is not None:
+            if state == "waiting":
+                button.setEnabled(False)
+                button.setText("Waiting…")
+            else:
+                button.setEnabled(True)
+                button.setText("Apply")
+        self.fallback_status_label.setText(message)
+        if state == "ready":
+            self.fallback_status_label.setStyleSheet(
+                "color: #86c9a4; font-weight: 600;"
+            )
+        elif state == "failed":
+            self.fallback_status_label.setStyleSheet(
+                "color: #f87171; font-weight: 600;"
+            )
+        else:
+            self.fallback_status_label.setStyleSheet(f"color: {MUTED};")
+        self.fallback_status_label.show()
 
     def _build_binding_row(
         self,
@@ -1923,18 +1970,15 @@ class ShortcutTab(QWidget):
     def refresh(self) -> None:
         prefix = shortcut_command_prefix()
         toggle_cmd = f"{prefix} --toggle-transcription"
-        cancel_cmd = f"{prefix} --cancel"
         next_language_cmd = f"{prefix} --next-language"
         next_model_cmd = f"{prefix} --next-model"
         signal_cmd = "pkill -USR2 -n tinytype"
         self.toggle_edit.setText(toggle_cmd)
-        self.cancel_edit.setText(cancel_cmd)
         self.next_language_edit.setText(next_language_cmd)
         self.next_model_edit.setText(next_model_cmd)
         self.signal_edit.setText(signal_cmd)
         for edit in (
             self.toggle_edit,
-            self.cancel_edit,
             self.next_language_edit,
             self.next_model_edit,
             self.signal_edit,
@@ -1963,34 +2007,33 @@ class ShortcutTab(QWidget):
                <code>{next_language_cmd}</code><br>
                <code>{next_model_cmd}</code></p>
             <h3>Fallback: KDE Plasma (Wayland or X11)</h3>
-            <ol>
-              <li>Open <i>System Settings → Keyboard → Shortcuts</i>.</li>
-              <li>Click <i>Add New… → Command or Script…</i> (or <i>Edit → Add → Command or Script</i>).</li>
-              <li>Name it <b>Toggle TinyType</b> and set the command to:<br>
-                  <code>{toggle_cmd}</code></li>
-              <li>Add it, then click <i>Add Custom Shortcut</i> / assign a key such as <b>Meta+Alt+Space</b>.</li>
-              <li>Repeat with the name <b>Cancel TinyType</b>, command
-                  <code>{cancel_cmd}</code>, e.g. <b>Meta+Alt+Escape</b>.</li>
-            </ol>
+            <p>Click <b>Apply</b> above to open the desktop shortcut dialog and bind
+               the action directly. To add it manually instead, open
+               <i>System Settings → Keyboard → Shortcuts</i>, click
+               <i>Add New… → Command or Script…</i> (or <i>Edit → Add → Command or
+               Script</i>), name it <b>Toggle TinyType</b>, set the command to
+               <code>{toggle_cmd}</code>, then assign a key such as
+               <b>Meta+Alt+Space</b>.</p>
             <h3>Fallback: GNOME</h3>
-            <ol>
-              <li>Open <i>Settings → Keyboard → Custom Shortcuts</i> (or <i>Keyboard →
-                  View and Customize Shortcuts → Custom Shortcuts</i>) and click <b>+</b>.</li>
-              <li>Name: <b>Toggle TinyType</b>; Command: <code>{toggle_cmd}</code>; click <i>Set Shortcut…</i> and press a key.</li>
-              <li>Add another entry for Cancel with <code>{cancel_cmd}</code>.</li>
-            </ol>
-            <p>GNOME custom shortcuts only run a command when the key is pressed, so these
-               fallback commands toggle. For hold-to-record push-to-talk, use the built-in
-               portal shortcut above instead.</p>
+            <p>Click <b>Apply</b> above to bind the action directly through the same
+               desktop shortcut dialog used for the built-in shortcut. To add it
+               manually instead, open <i>Settings → Keyboard → Custom Shortcuts</i>
+               (or <i>Keyboard → View and Customize Shortcuts → Custom Shortcuts</i>),
+               click <b>+</b>, name it <b>Toggle TinyType</b>, set the command to
+               <code>{toggle_cmd}</code>, and click <i>Set Shortcut…</i> to press a key.</p>
+            <p>GNOME custom shortcuts only run a command when the key is pressed, so
+               the command toggles (press the same shortcut again to stop). For
+               hold-to-record push-to-talk, use the built-in portal shortcut above
+               instead.</p>
             <h3>Fallback: Sway / Hyprland / other Wayland compositors</h3>
             <p>Bind the same command in your compositor config, for example:<br>
                <code>bindsym $mod+space exec {escape_html(toggle_cmd)}</code><br>
                <code>bind = SUPER, SPACE, exec, {dispatch_escape(toggle_cmd)}</code></p>
             <h3>SIGUSR2</h3>
             <p>The app sets its process name to <code>tinytype</code>, so
-               <code>{signal_cmd}</code> also toggles recording when it is running. The
-               single-instance command above is more reliable because it also starts
-               TinyType when it is not running yet, and supports Cancel.</p>
+               <code>{signal_cmd}</code> also toggles recording when it is running.
+               The single-instance command above is more reliable because it also starts
+               TinyType when it is not running yet.</p>
             <h3>Using the shortcut</h3>
             <p>The transcript is pasted into the window that had focus when recording
                ended. Requirements for the paste/key tools are listed on the
@@ -2514,6 +2557,10 @@ class MainWindow(QMainWindow):
             (self.controller.selection_changed, self.model_tab.on_selection_changed),
             (self.controller.setting_changed, self.model_tab.on_setting_changed),
             (self.controller.shortcut_status_changed, self.shortcut_tab._on_shortcut_status),
+            (
+                self.controller.fallback_shortcut_status,
+                self.shortcut_tab._on_fallback_shortcut_status,
+            ),
         )
         for signal, slot in connections:
             try:

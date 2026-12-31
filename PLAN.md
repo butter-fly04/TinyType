@@ -278,5 +278,12 @@ KDE Wayland without dotool/ydotool/wtype. Direct typing still uses the external 
       the portal setup and clarify that desktop custom-shortcut fallback commands are
       toggle-only. Bundled `dbus-next==0.2.3` in `pyproject.toml` and the AnyLinux
       recipe (retained by the site-packages pruning and sanity-checked in the AppImage
-      build), added unit/controller/packaging tests. Version bumped to **1.0.0** for
+      build), added unit/controller/packaging tests. Version bumped to **0.3.0** for
       this milestone.
+- [x] **M22 Fallback apply buttons, no cancel fallback, version 0.3.0** — removed the
+      fallback Cancel shortcut row and its KDE/GNOME instructions (the same toggle
+      command starts and stops recording); added per-row **Apply** buttons for Toggle
+      recording, Next language and Next model that bind those actions directly through
+      the desktop GlobalShortcuts portal dialog (same popup as GNOME's built-in
+      shortcut), keep the binding session alive, report inline status, and retain
+      **Copy** for manual/Portal-less setups. Corrected version to **0.3.0**.
