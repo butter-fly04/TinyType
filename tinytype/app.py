@@ -38,6 +38,11 @@ _METHOD_LABELS = {
     "none": "no paste",
 }
 
+_SWITCH_SHORTCUTS = (
+    ("next_language_shortcut", "next_language", "Next language"),
+    ("next_model_shortcut", "next_model", "Next model"),
+)
+
 
 def set_process_name(name: str = "tinytype") -> None:
     """Set /proc/self/comm so ``pkill -USR2 -n tinytype`` can find the app.
@@ -100,9 +105,10 @@ class Controller(QObject):
         self._current_audio: Path | None = None
         self._model_last_activity = time.monotonic()
 
-        # Global shortcut state.
-        self._shortcut_queue: queue.Queue[tuple[bool, float]] = queue.Queue()
-        self._shortcut_listener: global_shortcut.X11ShortcutListener | None = None
+        # Global shortcut state. One listener per active action:
+        # "transcribe", "next_language" and "next_model".
+        self._shortcut_queue: queue.Queue[tuple[str, bool, float]] = queue.Queue()
+        self._shortcut_listeners: dict[str, global_shortcut.X11ShortcutListener] = {}
         self._shortcuts_enabled = False
         self._shortcut_suspended = False
         self._shortcut_key_down = False
@@ -255,7 +261,7 @@ class Controller(QObject):
         if key == "model_path":
             self.selection_changed.emit(self.selected_model())
         elif (
-            key == "transcribe_shortcut"
+            key in ("transcribe_shortcut", "next_language_shortcut", "next_model_shortcut")
             and self._shortcuts_enabled
             and not self._shortcut_suspended
         ):
@@ -284,49 +290,82 @@ class Controller(QObject):
         self.apply_global_shortcut()
 
     def suspend_global_shortcuts(self) -> None:
-        """Release the global grab while the UI captures a new key binding."""
+        """Release the global grabs while the UI captures a new key binding."""
         self._shortcut_suspended = True
-        self._stop_shortcut_listener()
+        self._stop_shortcut_listeners()
         if self._shortcuts_enabled:
             self._set_shortcut_status(
                 "Global shortcut paused while capturing a new shortcut", False
             )
 
     def resume_global_shortcuts(self) -> None:
-        """Restore the global grab after shortcut capture finishes or cancels."""
+        """Restore the global grabs after shortcut capture finishes or cancels."""
         if not self._shortcut_suspended:
             return
         self._shortcut_suspended = False
         if self._shortcuts_enabled:
             self.apply_global_shortcut()
 
+    @property
+    def _shortcut_listener(self) -> global_shortcut.X11ShortcutListener | None:
+        """The primary transcription listener (kept for compatibility)."""
+        return self._shortcut_listeners.get("transcribe")
+
+    @_shortcut_listener.setter
+    def _shortcut_listener(self, listener: global_shortcut.X11ShortcutListener | None) -> None:
+        if listener is None:
+            self._shortcut_listeners.pop("transcribe", None)
+        else:
+            self._shortcut_listeners["transcribe"] = listener
+
+    def _start_shortcut_listener(
+        self, action: str, binding: str
+    ) -> global_shortcut.X11ShortcutListener:
+        def callback(pressed: bool, at: float, action: str = action) -> None:
+            self._on_global_shortcut_event(action, pressed, at)
+
+        listener = global_shortcut.X11ShortcutListener(binding, callback)
+        listener.start()
+        self._shortcut_listeners[action] = listener
+        return listener
+
     def apply_global_shortcut(self) -> None:
-        self._stop_shortcut_listener()
+        self._stop_shortcut_listeners()
         if not self._shortcuts_enabled or self._shortcut_suspended:
             return
         binding = str(self.settings.get("transcribe_shortcut") or "").strip()
         if not binding:
             self._set_shortcut_status("Global shortcut disabled (no binding)", False)
-            return
-        try:
-            listener = global_shortcut.X11ShortcutListener(
-                binding, self._on_global_shortcut_event
-            )
-            listener.start()
-        except Exception as exc:  # noqa: BLE001
-            log.warning("Global shortcut unavailable: %s", exc)
-            message = f"Global shortcut unavailable: {exc}"
-            self._set_shortcut_status(message, False)
-            self.notification.emit("TinyType", message, True)
-            return
-        self._shortcut_listener = listener
-        mode = self._shortcut_activation()
-        self._set_shortcut_status(
-            f"Global shortcut active: {listener.parsed.canonical} "
-            f"({self._shortcut_mode_label(mode)})",
-            True,
-        )
-        log.info("Global shortcut active: %s (%s)", listener.parsed.canonical, mode)
+        else:
+            try:
+                listener = self._start_shortcut_listener("transcribe", binding)
+            except Exception as exc:  # noqa: BLE001
+                log.warning("Global shortcut unavailable: %s", exc)
+                message = f"Global shortcut unavailable: {exc}"
+                self._set_shortcut_status(message, False)
+                self.notification.emit("TinyType", message, True)
+            else:
+                mode = self._shortcut_activation()
+                self._set_shortcut_status(
+                    f"Global shortcut active: {listener.parsed.canonical} "
+                    f"({self._shortcut_mode_label(mode)})",
+                    True,
+                )
+                log.info("Global shortcut active: %s (%s)", listener.parsed.canonical, mode)
+
+        for setting_key, action, label in _SWITCH_SHORTCUTS:
+            extra_binding = str(self.settings.get(setting_key) or "").strip()
+            if not extra_binding:
+                continue
+            try:
+                extra = self._start_shortcut_listener(action, extra_binding)
+            except Exception as exc:  # noqa: BLE001
+                log.warning("%s shortcut unavailable: %s", label, exc)
+                self.notification.emit(
+                    "TinyType", f"{label} shortcut unavailable: {exc}", True
+                )
+            else:
+                log.info("%s shortcut active: %s", label, extra.parsed.canonical)
 
     @staticmethod
     def _shortcut_mode_label(mode: str) -> str:
@@ -341,25 +380,28 @@ class Controller(QObject):
         self.shortcut_active = active
         self.shortcut_status_changed.emit(message, active)
 
-    def _stop_shortcut_listener(self) -> None:
-        listener, self._shortcut_listener = self._shortcut_listener, None
-        if listener is not None:
+    def _stop_shortcut_listeners(self) -> None:
+        listeners, self._shortcut_listeners = self._shortcut_listeners, {}
+        for action, listener in listeners.items():
             try:
                 listener.stop()
             except Exception as exc:  # noqa: BLE001
-                log.warning("Error stopping global shortcut listener: %s", exc)
+                log.warning("Error stopping %s shortcut listener: %s", action, exc)
 
-    def _on_global_shortcut_event(self, pressed: bool, at: float) -> None:
+    def _on_global_shortcut_event(self, action: str, pressed: bool, at: float) -> None:
         # Runs on the listener thread; the Qt thread drains this queue.
-        self._shortcut_queue.put((bool(pressed), float(at)))
+        self._shortcut_queue.put((str(action), bool(pressed), float(at)))
 
     def process_shortcut_events(self, limit: int = 32) -> None:
         for _ in range(limit):
             try:
-                pressed, at = self._shortcut_queue.get_nowait()
+                action, pressed, at = self._shortcut_queue.get_nowait()
             except queue.Empty:
                 break
-            self.handle_shortcut_event(pressed, at)
+            if action == "transcribe":
+                self.handle_shortcut_event(pressed, at)
+            elif pressed:
+                self._handle_switch_shortcut(action)
 
     def _shortcut_activation(self) -> str:
         mode = str(self.settings.get("shortcut_activation") or "push_to_talk")
@@ -427,6 +469,94 @@ class Controller(QObject):
             self._shortcut_pressed_at = 0.0
             self.status = "Recording… press the shortcut again to stop"
             self.state_changed.emit(RECORDING, self.status)
+
+    # ------------------------------------------------------- model / language switching
+    def _handle_switch_shortcut(self, action: str) -> None:
+        if action == "next_language":
+            self.next_language()
+        elif action == "next_model":
+            self.next_model()
+
+    def _can_switch(self, what: str) -> bool:
+        if self.state == IDLE:
+            return True
+        message = f"Finish recording or transcription before switching {what}."
+        self.notification.emit("TinyType", message, True)
+        return False
+
+    def _normalize_language_for_model(self, model: dict) -> None:
+        """Reset a language the new model does not support (matching the UI)."""
+        if model.get("kind") not in ("tinyasr", "whisper"):
+            return
+        current = str(self.settings.get("language") or "")
+        if not current:
+            return
+        try:
+            langs = models.supported_languages(model)
+        except Exception:  # noqa: BLE001 - metadata is best effort
+            langs = ()
+        if not langs or current not in langs:
+            self.set_setting("language", "")
+
+    def next_language(self) -> str | None:
+        """Cycle Auto -> supported languages for the selected model."""
+        if not self._can_switch("languages"):
+            return None
+        model = self.selected_model()
+        if model is None:
+            message = "No model selected. Open the Model tab to choose one first."
+            self.notification.emit("TinyType", message, True)
+            return None
+        if model.get("kind") not in ("tinyasr", "whisper"):
+            message = "The current model has no language setting."
+            self.notification.emit("TinyType", message, True)
+            return None
+        try:
+            langs = models.supported_languages(model)
+        except Exception as exc:  # noqa: BLE001
+            log.warning("Could not list model languages: %s", exc)
+            langs = None
+        if not langs:
+            message = "Language list is unavailable for the current model."
+            self.notification.emit("TinyType", message, True)
+            return None
+        options = ("", *(str(code) for code in langs))
+        current = str(self.settings.get("language") or "")
+        if current not in options:
+            current = ""
+        selected = options[(options.index(current) + 1) % len(options)]
+        self.set_setting("language", selected)
+        self.notification.emit("TinyType", f"Language: {selected or 'Auto'}", False)
+        log.info("Language switched to %s", selected or "auto")
+        return selected
+
+    def next_model(self) -> str | None:
+        """Cycle through the locally discovered models."""
+        if not self._can_switch("models"):
+            return None
+        candidates = [model for model in self.models if model.get("path")]
+        if not candidates:
+            message = "No models found. Open the Model tab to add or download one."
+            self.notification.emit("TinyType", message, True)
+            return None
+        if len(candidates) == 1:
+            name = candidates[0].get("display_name") or candidates[0].get("name") or "model"
+            self.notification.emit("TinyType", f"Only one model available: {name}", False)
+            return None
+        selected = self.selected_model()
+        selected_path = str(selected.get("path") or "") if selected else ""
+        paths = [str(model.get("path") or "") for model in candidates]
+        if selected_path in paths:
+            index = (paths.index(selected_path) + 1) % len(candidates)
+        else:
+            index = 0
+        target = candidates[index]
+        self._normalize_language_for_model(target)
+        self.select_model(target["path"])
+        name = target.get("display_name") or target.get("name") or "model"
+        self.notification.emit("TinyType", f"Model: {name}", False)
+        log.info("Model switched to %s", target["path"])
+        return str(target["path"])
 
     # ------------------------------------------------------------ state flow
     def toggle(self) -> None:
@@ -704,6 +834,10 @@ class Controller(QObject):
                 self.toggle()
             elif arg == "--cancel":
                 self.cancel()
+            elif arg == "--next-language":
+                self.next_language()
+            elif arg == "--next-model":
+                self.next_model()
             elif arg == "--show":
                 self.show_window_requested.emit()
             elif arg == "--quit":
@@ -712,7 +846,7 @@ class Controller(QObject):
     def shutdown(self) -> None:
         self._shortcuts_enabled = False
         self._shortcut_suspended = False
-        self._stop_shortcut_listener()
+        self._stop_shortcut_listeners()
         self._timer.stop()
         self._unload_timer.stop()
         if self.recorder is not None:
@@ -903,6 +1037,10 @@ def run_gui(args) -> int:
             forward.append("--toggle-transcription")
         if getattr(args, "cancel", False):
             forward.append("--cancel")
+        if getattr(args, "next_language", False):
+            forward.append("--next-language")
+        if getattr(args, "next_model", False):
+            forward.append("--next-model")
         if not forward:
             forward = ["--show"]
         send_command(forward)
@@ -1000,6 +1138,10 @@ def run_gui(args) -> int:
 
     if getattr(args, "toggle_transcription", False):
         controller.command_queue.put(["--toggle-transcription"])
+    if getattr(args, "next_language", False):
+        controller.command_queue.put(["--next-language"])
+    if getattr(args, "next_model", False):
+        controller.command_queue.put(["--next-model"])
 
     # Startup status reflects the real state (e.g. "select a model").
     controller.state_changed.emit(controller.state, controller.status)

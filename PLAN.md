@@ -20,9 +20,12 @@ transcript is typed/pasted into the focused app.
   root window), which works under KDE Wayland without desktop configuration. Default is
   `ctrl+alt+space`, with activation modes `push_to_talk` (default), `hold_or_toggle`
   and `toggle`, plus `hold_threshold_ms = 300`. If the key is already grabbed by another
-  program, TinyType reports the conflict instead of stealing it. Fallback:
-  desktop-environment commands `tinytype --toggle-transcription` / `--cancel` (or
-  `pkill -USR2 -n tinytype`) forwarded over the single-instance Unix socket for pure
+  program, TinyType reports the conflict instead of stealing it. Optional
+  `next_language_shortcut` and `next_model_shortcut` bindings (disabled by default)
+  cycle Auto/supported languages and installed models while idle; the same actions
+  are available as `--next-language` / `--next-model` for Wayland desktop shortcuts.
+  Fallback: desktop-environment commands `tinytype --toggle-transcription` / `--cancel`
+  (or `pkill -USR2 -n tinytype`) forwarded over the single-instance Unix socket for pure
   Wayland.
 - **State**: recording is done with `arecord` (16 kHz mono S16_LE), like Local-ASR.
   Transcription runs in a worker thread after recording stops; no live overlay yet.
@@ -243,3 +246,13 @@ KDE Wayland without dotool/ydotool/wtype. Direct typing still uses the external 
       the Shortcut tab that pauses the global grab, captures a key combination,
       validates/normalizes it and reports inline errors (Escape/focus loss
       cancels).
+- [x] **M20 Language/model switching shortcuts (issue #1)** — added optional
+      `next_language_shortcut` and `next_model_shortcut` settings, captured/cleared
+      on the Shortcut tab with the existing click-and-press UI, and generalized the
+      Controller listener management to run multiple XGrabKey listeners while
+      preserving the primary shortcut status. Next language cycles Auto plus the
+      selected model's supported languages; next model cycles installed models and
+      resets an unsupported language to Auto; both ignore switching while busy and
+      notify with the new choice. Added `--next-language` / `--next-model` CLI and
+      single-instance fallback commands, Model-tab combo sync from external language
+      changes, docs and regression tests.

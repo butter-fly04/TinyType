@@ -31,6 +31,8 @@ def test_linux_defaults():
     assert d["threads"] == 4
     # Shortcut and app-behaviour defaults.
     assert d["transcribe_shortcut"] == "ctrl+alt+space"
+    assert d["next_language_shortcut"] == ""
+    assert d["next_model_shortcut"] == ""
     assert d["shortcut_activation"] == "push_to_talk"
     assert d["hold_threshold_ms"] == 300
     assert d["history_limit"] == 5

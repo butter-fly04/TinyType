@@ -155,8 +155,11 @@ packaging/smoke-test.sh dist/TinyType-*.AppImage
   and ready-to-copy fallback commands for KDE Plasma, GNOME and Sway/Hyprland.
   Click **Capture…** and press any key combination to record a binding instead
   of typing it; press Escape or click elsewhere to cancel. The existing global
-  grab is paused while capturing so the current shortcut cannot trigger
-  recording accidentally.
+  grabs are paused while capturing so a current shortcut cannot trigger
+  recording accidentally. Optional **Next language** and **Next model**
+  shortcuts can be captured in the same way (or cleared to disable them);
+  they cycle Auto / the selected model's languages and the installed models
+  while idle, showing the new choice in a notification.
 - **History tab** — recent transcripts survive a failed paste; copy any row.
   Configurable limit (`history_limit`, default 5).
 - **Diagnostics tab** — session type, detected helper tools, X11 XTest status,
@@ -205,6 +208,13 @@ Activation modes:
   on release; a shorter tap keeps recording until the next press.
 - `toggle`: press to start, press again to stop.
 
+Two optional global shortcuts cycle the active input while idle: **Next
+language** cycles Auto and the languages supported by the selected model, and
+**Next model** cycles all installed/discovered models (resetting an
+incompatible language to Auto). Both are disabled by default; configure them
+on the Shortcut tab with the same **Capture…** flow. Switching while recording
+or transcribing is ignored with a notification.
+
 On a pure Wayland session without XWayland, or when the global shortcut is
 unavailable, the desktop environment can own the shortcut and run a command
 forwarded over the single-instance Unix socket
@@ -213,6 +223,8 @@ forwarded over the single-instance Unix socket
 - Toggle recording: `tinytype --toggle-transcription` (or
   `/path/to/TinyType-*.AppImage --toggle-transcription`)
 - Cancel: `tinytype --cancel` (or `/path/to/TinyType-*.AppImage --cancel`)
+- Next language: `tinytype --next-language`
+- Next model: `tinytype --next-model`
 
 If TinyType is not running yet, `--toggle-transcription` starts it and begins
 recording. `--cancel` with nothing running does nothing. The process name is
@@ -269,8 +281,8 @@ in **Last transcript** and **History**, and the status/tray shows the error.
 ## Headless CLI
 
 ```
-tinytype [--toggle-transcription] [--cancel] [--start-minimized]
-         [--start-hidden] [--no-tray] [--debug] [--version]
+tinytype [--toggle-transcription] [--cancel] [--next-language] [--next-model]
+         [--start-minimized] [--start-hidden] [--no-tray] [--debug] [--version]
 tinytype --list-models [--json] [--model MODEL]
 tinytype --transcribe-file AUDIO [--model MODEL] [--json]
 ```
@@ -279,8 +291,9 @@ tinytype --transcribe-file AUDIO [--model MODEL] [--json]
   `--json` emits machine-readable output.
 - `-f/--transcribe-file` transcribes an audio file headlessly (no GUI, no
   microphone, no paste), using the selected model or `--model`.
-- GUI flags: `--toggle-transcription`, `--cancel`, `--start-minimized`
-  (`--start-hidden` is an alias), `--no-tray`, `--debug`.
+- GUI flags: `--toggle-transcription`, `--cancel`, `--next-language`,
+  `--next-model`, `--start-minimized` (`--start-hidden` is an alias),
+  `--no-tray`, `--debug`.
 
 ## Settings
 
@@ -296,8 +309,9 @@ Paste defaults on Linux: `paste_method = shift_insert`,
 `append_trailing_space = false`, `typing_tool = auto`.
 
 Shortcut and app defaults:
-`transcribe_shortcut = ctrl+alt+space`, `shortcut_activation = push_to_talk`,
-`hold_threshold_ms = 300`,
+`transcribe_shortcut = ctrl+alt+space`, `next_language_shortcut = ""` and
+`next_model_shortcut = ""` (optional, disabled by default),
+`shortcut_activation = push_to_talk`, `hold_threshold_ms = 300`,
 `history_limit = 5`, `start_minimized = false` (`start_hidden` is kept as a
 legacy alias), `show_tray = true`, `autostart_enabled = false`,
 `model_unload_timeout = min5`.

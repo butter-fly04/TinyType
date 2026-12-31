@@ -708,6 +708,19 @@ class ModelTab(QWidget):
         self._update_details(model)
         self._update_buttons()
 
+    def on_setting_changed(self, key: str, value) -> None:
+        """Reflect external language changes (tray or shortcut) in the combo."""
+        if key != "language" or self._loading:
+            return
+        idx = self.language_combo.findData(str(value or ""))
+        if idx < 0:
+            return
+        self._loading = True
+        try:
+            self.language_combo.setCurrentIndex(idx)
+        finally:
+            self._loading = False
+
     def _update_selection_indicator(self, selected_path: str | None) -> None:
         for info in self._rows:
             row = int(info["table_row"])
@@ -1424,6 +1437,13 @@ def _qt_key_token(key: int) -> str | None:
     return None
 
 
+_BINDING_SETTINGS = {
+    "transcribe": "transcribe_shortcut",
+    "next_language": "next_language_shortcut",
+    "next_model": "next_model_shortcut",
+}
+
+
 class ShortcutTab(QWidget):
     def __init__(self, controller: Controller, window: "MainWindow"):
         super().__init__()
@@ -1431,6 +1451,8 @@ class ShortcutTab(QWidget):
         self.window = window
         self._loading = False
         self._capturing = False
+        self._capture_target: str | None = None
+        self._binding_rows: dict[str, dict] = {}
         layout = _page_layout(self)
 
         intro = _muted_label(
@@ -1450,40 +1472,20 @@ class ShortcutTab(QWidget):
         _add_setting_row(shortcut_body, "Status", self.status_label, expand=True)
         _add_divider(shortcut_body)
 
-        binding_row = QHBoxLayout()
-        binding_row.setSpacing(8)
-        self.binding_edit = QLineEdit()
-        self.binding_edit.setPlaceholderText("ctrl+alt+space")
-        self.binding_edit.setToolTip(
-            "Shortcut string such as ctrl+alt+space or ctrl+shift+F9. "
-            "Modifiers: ctrl, shift, alt, super; main key: letter, number, space, F-key, etc."
+        self._build_binding_row(
+            shortcut_body,
+            "transcribe",
+            "Shortcut",
+            "ctrl+alt+space",
+            default="ctrl+alt+space",
+            optional=False,
         )
-        self.binding_edit.returnPressed.connect(self._apply_binding)
-        self.capture_btn = QPushButton("Capture…")
-        self.capture_btn.setToolTip(
-            "Click, then press the key combination you want to use. Press Esc to cancel."
-        )
-        self.capture_btn.clicked.connect(self._start_capture)
-        self.capture_btn.installEventFilter(self)
-        self.apply_btn = QPushButton("Apply")
-        self.apply_btn.clicked.connect(self._apply_binding)
-        self.reset_btn = QPushButton("Default")
-        self.reset_btn.clicked.connect(self._reset_binding)
-        binding_row.addWidget(self.binding_edit, 1)
-        binding_row.addWidget(self.capture_btn)
-        binding_row.addWidget(self.apply_btn)
-        binding_row.addWidget(self.reset_btn)
-        _add_setting_row(shortcut_body, "Shortcut", binding_row, expand=True)
-
-        self.binding_error = QLabel("")
-        self.binding_error.setWordWrap(True)
-        self.binding_error.setProperty("error", True)
-        self.binding_error.hide()
-        error_holder = QWidget()
-        error_layout = QVBoxLayout(error_holder)
-        error_layout.setContentsMargins(16, 0, 16, 10)
-        error_layout.addWidget(self.binding_error)
-        shortcut_body.addWidget(error_holder)
+        primary_row = self._binding_rows["transcribe"]
+        self.binding_edit = primary_row["edit"]
+        self.capture_btn = primary_row["capture"]
+        self.apply_btn = primary_row["apply"]
+        self.reset_btn = primary_row["reset"]
+        self.binding_error = primary_row["error"]
         _add_divider(shortcut_body)
 
         self.activation_combo = QComboBox()
@@ -1511,6 +1513,34 @@ class ShortcutTab(QWidget):
             shortcut_body, "Hold threshold", self.hold_threshold_spin, description=self.hold_help
         )
         layout.addWidget(shortcut_section)
+
+        switch_section, switch_body = _settings_section("LANGUAGE & MODEL SWITCHING")
+        switch_help = _muted_label(
+            "Optional global shortcuts that cycle the active language (Auto plus the "
+            "selected model's supported languages) or the installed models while idle. "
+            "Leave a row blank to disable it."
+        )
+        switch_help.setWordWrap(True)
+        switch_body.addWidget(switch_help)
+        _add_divider(switch_body)
+        self._build_binding_row(
+            switch_body,
+            "next_language",
+            "Next language",
+            "Disabled — click Capture…",
+            default="",
+            optional=True,
+        )
+        _add_divider(switch_body)
+        self._build_binding_row(
+            switch_body,
+            "next_model",
+            "Next model",
+            "Disabled — click Capture…",
+            default="",
+            optional=True,
+        )
+        layout.addWidget(switch_section)
 
         fallback_note = _muted_label(
             "<b>Fallback: desktop-environment commands.</b> Use these if the built-in "
@@ -1547,6 +1577,34 @@ class ShortcutTab(QWidget):
         )
         _add_divider(fallback_body)
 
+        self.next_language_edit = QLineEdit()
+        self.next_language_edit.setReadOnly(True)
+        self.next_language_copy_btn = QPushButton("Copy")
+        row = QHBoxLayout()
+        row.setSpacing(8)
+        row.addWidget(self.next_language_edit, 1)
+        row.addWidget(self.next_language_copy_btn)
+        _add_setting_row(fallback_body, "Next language", row, expand=True)
+        self.next_language_copy_btn.clicked.connect(
+            lambda: _copy_to_clipboard(
+                self.next_language_copy_btn, self.next_language_edit.text()
+            )
+        )
+        _add_divider(fallback_body)
+
+        self.next_model_edit = QLineEdit()
+        self.next_model_edit.setReadOnly(True)
+        self.next_model_copy_btn = QPushButton("Copy")
+        row = QHBoxLayout()
+        row.setSpacing(8)
+        row.addWidget(self.next_model_edit, 1)
+        row.addWidget(self.next_model_copy_btn)
+        _add_setting_row(fallback_body, "Next model", row, expand=True)
+        self.next_model_copy_btn.clicked.connect(
+            lambda: _copy_to_clipboard(self.next_model_copy_btn, self.next_model_edit.text())
+        )
+        _add_divider(fallback_body)
+
         self.signal_edit = QLineEdit()
         self.signal_edit.setReadOnly(True)
         self.signal_copy_btn = QPushButton("Copy")
@@ -1580,6 +1638,72 @@ class ShortcutTab(QWidget):
         self.load_settings()
         self.refresh()
 
+    def _build_binding_row(
+        self,
+        body,
+        target: str,
+        label: str,
+        placeholder: str,
+        *,
+        default: str,
+        optional: bool,
+    ) -> None:
+        row_widget = QHBoxLayout()
+        row_widget.setSpacing(8)
+        edit = QLineEdit()
+        edit.setPlaceholderText(placeholder)
+        edit.setToolTip(
+            "Shortcut string such as ctrl+alt+space or ctrl+shift+F9. "
+            "Modifiers: ctrl, shift, alt, super; main key: letter, number, space, F-key, etc."
+        )
+        capture = QPushButton("Capture…")
+        capture.setToolTip(
+            "Click, then press the key combination you want to use. Press Esc to cancel."
+        )
+        apply_btn = QPushButton("Apply")
+        reset_btn = QPushButton("Clear" if optional else "Default")
+        row_widget.addWidget(edit, 1)
+        row_widget.addWidget(capture)
+        row_widget.addWidget(apply_btn)
+        row_widget.addWidget(reset_btn)
+        _add_setting_row(body, label, row_widget, expand=True)
+
+        error = QLabel("")
+        error.setWordWrap(True)
+        error.setProperty("error", True)
+        error.hide()
+        error_holder = QWidget()
+        error_layout = QVBoxLayout(error_holder)
+        error_layout.setContentsMargins(16, 0, 16, 10)
+        error_layout.addWidget(error)
+        body.addWidget(error_holder)
+
+        edit.returnPressed.connect(lambda t=target: self._apply_binding(t))
+        capture.clicked.connect(
+            lambda _checked=False, t=target: self._start_capture(t)
+        )
+        capture.installEventFilter(self)
+        apply_btn.clicked.connect(
+            lambda _checked=False, t=target: self._apply_binding(t)
+        )
+        if optional:
+            reset_btn.clicked.connect(
+                lambda _checked=False, t=target: self._clear_binding(t)
+            )
+        else:
+            reset_btn.clicked.connect(
+                lambda _checked=False, t=target: self._reset_binding(t)
+            )
+        self._binding_rows[target] = {
+            "edit": edit,
+            "capture": capture,
+            "apply": apply_btn,
+            "reset": reset_btn,
+            "error": error,
+            "default": default,
+            "optional": optional,
+        }
+
     def _fit_instructions_height(self, *_args) -> None:
         """Size the help box to its full content so it never scrolls internally."""
         if self._fitting_instructions:
@@ -1609,7 +1733,9 @@ class ShortcutTab(QWidget):
         s = self.controller.settings
         self._loading = True
         try:
-            self.binding_edit.setText(str(s.get("transcribe_shortcut") or ""))
+            for target, row in self._binding_rows.items():
+                key = _BINDING_SETTINGS[target]
+                row["edit"].setText(str(s.get(key) or ""))
             idx = self.activation_combo.findData(s.get("shortcut_activation") or "push_to_talk")
             self.activation_combo.setCurrentIndex(idx if idx >= 0 else 0)
             self.hold_threshold_spin.setValue(int(s.get("hold_threshold_ms") or 300))
@@ -1639,36 +1765,64 @@ class ShortcutTab(QWidget):
             "color: #86c9a4; font-weight: 600;" if active else "color: #f87171; font-weight: 600;"
         )
 
-    def _show_binding_error(self, message: str) -> None:
-        self.binding_error.setText(message)
-        self.binding_error.show()
+    def _show_binding_error(self, message: str, target: str = "transcribe") -> None:
+        error = self._binding_rows[target]["error"]
+        error.setText(message)
+        error.show()
 
-    def _apply_binding(self) -> None:
-        try:
-            parsed = parse_shortcut(self.binding_edit.text())
-        except ShortcutError as exc:
-            self._show_binding_error(str(exc))
+    def _apply_binding(self, target: str = "transcribe") -> None:
+        row = self._binding_rows[target]
+        key = _BINDING_SETTINGS[target]
+        text = row["edit"].text().strip()
+        if row["optional"] and not text:
+            row["error"].hide()
+            row["edit"].setText("")
+            self.controller.set_setting(key, "")
             return
-        self.binding_error.hide()
-        self.binding_edit.setText(parsed.canonical)
-        self.controller.set_setting("transcribe_shortcut", parsed.canonical)
-        self._on_shortcut_status(self.controller.shortcut_status, self.controller.shortcut_active)
+        try:
+            parsed = parse_shortcut(text)
+        except ShortcutError as exc:
+            self._show_binding_error(str(exc), target)
+            return
+        row["error"].hide()
+        row["edit"].setText(parsed.canonical)
+        self.controller.set_setting(key, parsed.canonical)
+        if target == "transcribe":
+            self._on_shortcut_status(
+                self.controller.shortcut_status, self.controller.shortcut_active
+            )
 
-    def _reset_binding(self) -> None:
-        self.binding_edit.setText("ctrl+alt+space")
-        self._apply_binding()
+    def _reset_binding(self, target: str = "transcribe") -> None:
+        row = self._binding_rows[target]
+        row["edit"].setText(row["default"])
+        self._apply_binding(target)
+
+    def _clear_binding(self, target: str) -> None:
+        row = self._binding_rows[target]
+        row["error"].hide()
+        row["edit"].setText("")
+        self.controller.set_setting(_BINDING_SETTINGS[target], "")
+
+    def _set_binding_rows_enabled(self, enabled: bool) -> None:
+        for target, row in self._binding_rows.items():
+            row["edit"].setEnabled(enabled)
+            row["apply"].setEnabled(enabled)
+            row["reset"].setEnabled(enabled)
+            row["capture"].setEnabled(enabled or target == self._capture_target)
 
     # ------------------------------------------------------- key capture
     def eventFilter(self, obj, event) -> bool:  # noqa: N802 - Qt API name
-        if obj is self.capture_btn and self._capturing:
-            etype = event.type()
-            if etype == QEvent.Type.KeyPress:
-                self._handle_capture_key(event)
-                return True
-            if etype == QEvent.Type.KeyRelease:
-                return True
-            if etype == QEvent.Type.FocusOut:
-                self.cancel_capture()
+        if self._capturing and self._capture_target in self._binding_rows:
+            row = self._binding_rows[self._capture_target]
+            if obj is row["capture"]:
+                etype = event.type()
+                if etype == QEvent.Type.KeyPress:
+                    self._handle_capture_key(event)
+                    return True
+                if etype == QEvent.Type.KeyRelease:
+                    return True
+                if etype == QEvent.Type.FocusOut:
+                    self.cancel_capture()
         return super().eventFilter(obj, event)
 
     def hideEvent(self, event) -> None:  # noqa: N802 - Qt API name
@@ -1676,32 +1830,37 @@ class ShortcutTab(QWidget):
             self.cancel_capture()
         super().hideEvent(event)
 
-    def _start_capture(self) -> None:
+    def _start_capture(self, target: str = "transcribe") -> None:
         if self._capturing:
             return
+        if target not in self._binding_rows:
+            return
         self._capturing = True
-        self.binding_error.hide()
+        self._capture_target = target
+        row = self._binding_rows[target]
+        row["error"].hide()
         self.controller.suspend_global_shortcuts()
-        self.binding_edit.setEnabled(False)
-        self.apply_btn.setEnabled(False)
-        self.reset_btn.setEnabled(False)
-        self.capture_btn.setText("Press keys… (Esc cancels)")
-        self.capture_btn.setFocus(Qt.FocusReason.OtherFocusReason)
+        self._set_binding_rows_enabled(False)
+        row["capture"].setText("Press keys… (Esc cancels)")
+        row["capture"].setFocus(Qt.FocusReason.OtherFocusReason)
 
     def _end_capture(self) -> None:
         if not self._capturing:
             return
+        target = self._capture_target
         self._capturing = False
-        self.capture_btn.setText("Capture…")
-        self.binding_edit.setEnabled(True)
-        self.apply_btn.setEnabled(True)
-        self.reset_btn.setEnabled(True)
+        self._capture_target = None
+        if target in self._binding_rows:
+            self._binding_rows[target]["capture"].setText("Capture…")
+        self._set_binding_rows_enabled(True)
         self.controller.resume_global_shortcuts()
 
     def cancel_capture(self) -> None:
         self._end_capture()
 
     def _handle_capture_key(self, event) -> None:
+        target = self._capture_target or "transcribe"
+        row = self._binding_rows[target]
         key = int(event.key())
         modifiers = event.modifiers()
         if key in _CAPTURE_MODIFIER_KEYS:
@@ -1720,7 +1879,8 @@ class ShortcutTab(QWidget):
             self._end_capture()
             self._show_binding_error(
                 "Unsupported key. Use a letter, number, F-key, space, or a standard "
-                "navigation/punctuation key."
+                "navigation/punctuation key.",
+                target,
             )
             return
         parts: list[str] = []
@@ -1737,13 +1897,16 @@ class ShortcutTab(QWidget):
             parsed = parse_shortcut("+".join(parts))
         except ShortcutError as exc:
             self._end_capture()
-            self._show_binding_error(str(exc))
+            self._show_binding_error(str(exc), target)
             return
-        self.binding_error.hide()
-        self.binding_edit.setText(parsed.canonical)
-        self.controller.set_setting("transcribe_shortcut", parsed.canonical)
+        row["error"].hide()
+        row["edit"].setText(parsed.canonical)
+        self.controller.set_setting(_BINDING_SETTINGS[target], parsed.canonical)
         self._end_capture()
-        self._on_shortcut_status(self.controller.shortcut_status, self.controller.shortcut_active)
+        if target == "transcribe":
+            self._on_shortcut_status(
+                self.controller.shortcut_status, self.controller.shortcut_active
+            )
 
     def _on_activation_changed(self) -> None:
         if self._loading:
@@ -1761,11 +1924,21 @@ class ShortcutTab(QWidget):
         prefix = shortcut_command_prefix()
         toggle_cmd = f"{prefix} --toggle-transcription"
         cancel_cmd = f"{prefix} --cancel"
+        next_language_cmd = f"{prefix} --next-language"
+        next_model_cmd = f"{prefix} --next-model"
         signal_cmd = "pkill -USR2 -n tinytype"
         self.toggle_edit.setText(toggle_cmd)
         self.cancel_edit.setText(cancel_cmd)
+        self.next_language_edit.setText(next_language_cmd)
+        self.next_model_edit.setText(next_model_cmd)
         self.signal_edit.setText(signal_cmd)
-        for edit in (self.toggle_edit, self.cancel_edit, self.signal_edit):
+        for edit in (
+            self.toggle_edit,
+            self.cancel_edit,
+            self.next_language_edit,
+            self.next_model_edit,
+            self.signal_edit,
+        ):
             edit.setCursorPosition(0)
         self.load_settings()
         self.instructions.setHtml(
@@ -1777,6 +1950,14 @@ class ShortcutTab(QWidget):
                another program already owns the key, TinyType reports the conflict instead
                of stealing it — choose a free combination such as <b>Ctrl+Alt+Space</b> or
                close the other program.</p>
+            <h3>Switching language and model</h3>
+            <p>The optional <b>Next language</b> and <b>Next model</b> shortcuts cycle
+               through Auto / the selected model's languages and through installed models.
+               They apply while idle and show a notification with the new choice. On
+               Wayland where the built-in grab is unavailable, bind these commands in your
+               desktop settings instead:<br>
+               <code>{next_language_cmd}</code><br>
+               <code>{next_model_cmd}</code></p>
             <h3>Fallback: KDE Plasma (Wayland or X11)</h3>
             <ol>
               <li>Open <i>System Settings → Keyboard → Shortcuts</i>.</li>
@@ -2069,7 +2250,10 @@ class DiagnosticsTab(QWidget):
         )
         lines.append(
             f"  shortcut={s.get('transcribe_shortcut')} activation={s.get('shortcut_activation')} "
-            f"hold_threshold={s.get('hold_threshold_ms')} ms start_minimized={s.get('start_minimized')} "
+            f"hold_threshold={s.get('hold_threshold_ms')} ms "
+            f"next_language={s.get('next_language_shortcut') or '(disabled)'} "
+            f"next_model={s.get('next_model_shortcut') or '(disabled)'} "
+            f"start_minimized={s.get('start_minimized')} "
             f"start_hidden={s.get('start_hidden')} show_tray={s.get('show_tray')} "
             f"autostart={s.get('autostart_enabled')} history_limit={s.get('history_limit')}"
         )
@@ -2179,6 +2363,7 @@ class MainWindow(QMainWindow):
         controller.history_changed.connect(self.history_tab.refresh)
         controller.models_changed.connect(self.model_tab.refresh)
         controller.selection_changed.connect(self.model_tab.on_selection_changed)
+        controller.setting_changed.connect(self.model_tab.on_setting_changed)
 
         self._on_state_changed(controller.state, controller.status)
         if controller.last_transcript:
@@ -2320,6 +2505,7 @@ class MainWindow(QMainWindow):
             (self.controller.history_changed, self.history_tab.refresh),
             (self.controller.models_changed, self.model_tab.refresh),
             (self.controller.selection_changed, self.model_tab.on_selection_changed),
+            (self.controller.setting_changed, self.model_tab.on_setting_changed),
             (self.controller.shortcut_status_changed, self.shortcut_tab._on_shortcut_status),
         )
         for signal, slot in connections:

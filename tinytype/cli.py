@@ -41,6 +41,22 @@ def build_parser() -> argparse.ArgumentParser:
         help="Cancel the current recording/transcription in the running instance; does nothing if not running.",
     )
     parser.add_argument(
+        "--next-language",
+        action="store_true",
+        help=(
+            "Cycle the selected model's language (Auto -> each supported language). "
+            "Can be bound as a desktop shortcut on Wayland."
+        ),
+    )
+    parser.add_argument(
+        "--next-model",
+        action="store_true",
+        help=(
+            "Cycle through installed models. "
+            "Can be bound as a desktop shortcut on Wayland."
+        ),
+    )
+    parser.add_argument(
         "--start-minimized",
         action="store_true",
         help="Start minimized in the system tray without creating the main window.",
@@ -248,11 +264,19 @@ def _cmd_gui(args) -> int:
         forward.append("--toggle-transcription")
     if getattr(args, "cancel", False):
         forward.append("--cancel")
+    if getattr(args, "next_language", False):
+        forward.append("--next-language")
+    if getattr(args, "next_model", False):
+        forward.append("--next-model")
 
     if forward:
         if send_command(forward):
             return 0
-        if args.cancel and not args.toggle_transcription:
+        if args.cancel and not (
+            args.toggle_transcription
+            or getattr(args, "next_language", False)
+            or getattr(args, "next_model", False)
+        ):
             # Cancel with nothing running is a no-op.
             return 0
     elif getattr(args, "start_minimized", False) or getattr(args, "start_hidden", False):

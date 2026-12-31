@@ -153,8 +153,29 @@ def test_gui_commands_are_forwarded_to_running_instance(isolated_env, monkeypatc
     monkeypatch.setattr(app_module, "run_gui", fail_run_gui)
     assert cli.main(["--toggle-transcription"]) == 0
     assert cli.main(["--cancel"]) == 0
+    assert cli.main(["--next-language"]) == 0
+    assert cli.main(["--next-model"]) == 0
     assert cli.main([]) == 0
-    assert calls == [["--toggle-transcription"], ["--cancel"], ["--show"]]
+    assert calls == [
+        ["--toggle-transcription"],
+        ["--cancel"],
+        ["--next-language"],
+        ["--next-model"],
+        ["--show"],
+    ]
+
+
+def test_next_shortcut_without_running_instance_launches_gui(isolated_env, monkeypatch):
+    from tinytype import app as app_module
+
+    monkeypatch.setattr(cli, "send_command", lambda argv, **kw: False)
+    seen = []
+    monkeypatch.setattr(app_module, "run_gui", lambda args: seen.append(args) or 0)
+    assert cli.main(["--next-language", "--next-model", "--start-minimized"]) == 0
+    assert len(seen) == 1
+    assert seen[0].next_language is True
+    assert seen[0].next_model is True
+    assert seen[0].start_minimized is True
 
 
 def test_cancel_without_running_instance_does_nothing(isolated_env, monkeypatch):

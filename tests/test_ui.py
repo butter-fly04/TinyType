@@ -415,6 +415,61 @@ def test_controller_commands_and_model_bookkeeping(qapp, tmp_path):
     assert controller.state == IDLE and controller.status == "Cancelled"
 
 
+def test_controller_cycles_models_and_languages(qapp, tmp_path):
+    scan = tmp_path / "models"
+    tiny = make_tiny_model(scan, "a.tzf")
+    whisper = make_whisper_model(scan)
+    settings = make_settings(tmp_path, str(tiny.resolve()))
+    controller, engine, recorder, pasted, clipboard = make_controller(tmp_path, settings=settings)
+    notes = []
+    controller.notification.connect(lambda title, message, error: notes.append((message, error)))
+    assert [m["name"] for m in controller.models] == ["a.tzf", "sherpa-onnx-whisper-tiny"]
+
+    # Next model cycles forward and wraps around.
+    assert controller.next_model() == str(whisper.resolve())
+    assert settings.get("model_path") == str(whisper.resolve())
+    assert notes[-1] == ("Model: sherpa-onnx-whisper-tiny", False)
+    assert controller.next_model() == str(tiny.resolve())
+    assert controller.next_model() == str(whisper.resolve())
+
+    # Next language cycles Auto -> supported languages -> Auto.
+    first = models.WHISPER_LANGUAGES[0]
+    second = models.WHISPER_LANGUAGES[1]
+    assert controller.next_language() == first
+    assert settings.get("language") == first
+    assert notes[-1] == (f"Language: {first}", False)
+    assert controller.next_language() == second
+    settings.set("language", models.WHISPER_LANGUAGES[-1])
+    assert controller.next_language() == ""
+    assert notes[-1] == ("Language: Auto", False)
+
+    # Switching to a model that does not support the active language resets it.
+    settings.set("language", "fr")
+    controller.select_model(str(tiny.resolve()))
+    assert controller.next_model() == str(whisper.resolve())
+    controller.select_model(str(whisper.resolve()))
+    settings.set("language", "fr")
+    assert controller.next_model() == str(tiny.resolve())
+    assert settings.get("language") == ""
+
+    # Switching is ignored while recording/transcribing.
+    controller.select_model(str(whisper.resolve()))
+    controller.toggle()
+    assert controller.state == RECORDING
+    assert controller.next_language() is None
+    assert controller.next_model() is None
+    assert notes[-1][1] is True
+    controller.cancel()
+
+    # Models without a configurable language report that clearly.
+    controller.select_model(str(tiny.resolve()))
+    settings.set("model_path", "")
+    controller.import_model(str(tiny))
+    notes.clear()
+    assert controller.next_language() is None
+    assert notes[-1][1] is True
+
+
 def test_controller_auto_unloads_model_after_idle_and_immediately(qapp, tmp_path):
     from tinytype import config
 
@@ -1277,6 +1332,86 @@ def test_controller_shortcut_listener_lifecycle(qapp, tmp_path, monkeypatch):
     assert notes and notes[-1][1] is True
 
 
+def test_controller_switch_shortcut_listeners_cycle_and_suspend(
+    qapp, tmp_path, monkeypatch
+):
+    scan = tmp_path / "models"
+    tiny = make_tiny_model(scan, "a.tzf")
+    whisper = make_whisper_model(scan)
+    settings = make_settings(tmp_path, str(whisper.resolve()))
+    settings.set("next_language_shortcut", "ctrl+alt+l")
+    settings.set("next_model_shortcut", "ctrl+alt+m")
+    controller, engine, recorder, pasted, _ = make_controller(tmp_path, settings=settings)
+
+    class FakeListener:
+        created = []
+
+        def __init__(self, binding, callback):
+            import tinytype.x11 as x11
+
+            self.parsed = x11.parse_shortcut(binding)
+            self.callback = callback
+            self.started = False
+            self.stopped = False
+            FakeListener.created.append(self)
+
+        def start(self):
+            self.started = True
+
+        def stop(self):
+            self.stopped = True
+
+        @property
+        def running(self):
+            return self.started and not self.stopped
+
+    monkeypatch.setattr(app_module.global_shortcut, "X11ShortcutListener", FakeListener)
+    controller.start_global_shortcuts()
+    active = {
+        listener.parsed.canonical: listener
+        for listener in FakeListener.created
+        if listener.started and not listener.stopped
+    }
+    assert set(active) == {"ctrl+alt+space", "ctrl+alt+l", "ctrl+alt+m"}
+    assert controller._shortcut_listener is active["ctrl+alt+space"]
+
+    # Pressing the next-language binding changes language; release does nothing.
+    active["ctrl+alt+l"].callback(True, 1.0)
+    controller.process_shortcut_events()
+    assert settings.get("language") == models.WHISPER_LANGUAGES[0]
+    language = settings.get("language")
+    active["ctrl+alt+l"].callback(False, 1.1)
+    controller.process_shortcut_events()
+    assert settings.get("language") == language
+
+    # Pressing the next-model binding selects the next installed model.
+    active["ctrl+alt+m"].callback(True, 2.0)
+    controller.process_shortcut_events()
+    assert settings.get("model_path") == str(tiny.resolve())
+
+    # Capture-time suspension releases and restores all three grabs.
+    controller.suspend_global_shortcuts()
+    assert all(listener.stopped for listener in FakeListener.created)
+    assert "paused" in controller.shortcut_status
+    controller.resume_global_shortcuts()
+    active = {
+        listener.parsed.canonical
+        for listener in FakeListener.created
+        if listener.started and not listener.stopped
+    }
+    assert active == {"ctrl+alt+space", "ctrl+alt+l", "ctrl+alt+m"}
+
+    # Clearing a binding restarts listeners without that grab.
+    controller.set_setting("next_model_shortcut", "")
+    active = {
+        listener.parsed.canonical
+        for listener in FakeListener.created
+        if listener.started and not listener.stopped
+    }
+    assert active == {"ctrl+alt+space", "ctrl+alt+l"}
+    controller.shutdown()
+
+
 def test_shortcut_instructions_show_all_text_without_inner_scroll(qapp, tmp_path):
     model = make_tiny_model(tmp_path / "models")
     settings = make_settings(tmp_path, str(model.resolve()))
@@ -1421,6 +1556,81 @@ def test_shortcut_capture_records_key_combination_and_suspends_listener(
         assert settings.get("transcribe_shortcut") == "ctrl+shift+f9"
         assert FakeListener.created[-1].parsed.canonical == "ctrl+shift+f9"
         assert controller.shortcut_active is True
+    finally:
+        window.close()
+
+
+def test_switch_shortcut_capture_clear_and_model_tab_sync(qapp, tmp_path):
+    scan = tmp_path / "models"
+    tiny = make_tiny_model(scan, "a.tzf")
+    whisper = make_whisper_model(scan)
+    settings = make_settings(tmp_path, str(whisper.resolve()))
+    controller, engine, recorder, pasted, _ = make_controller(tmp_path, settings=settings)
+    window = MainWindow(controller, tray_available=False)
+    try:
+        st = window.shortcut_tab
+        assert st.next_language_edit.text().endswith("--next-language")
+        assert st.next_model_edit.text().endswith("--next-model")
+        language_row = st._binding_rows["next_language"]
+        model_row = st._binding_rows["next_model"]
+        assert language_row["edit"].text() == ""
+        assert model_row["edit"].text() == ""
+
+        # Optional switching shortcuts use the same click-and-press capture.
+        st._start_capture("next_language")
+        assert st._capturing is True
+        assert st._capture_target == "next_language"
+        assert st.binding_edit.isEnabled() is False
+        assert language_row["edit"].isEnabled() is False
+        qapp.sendEvent(
+            language_row["capture"],
+            QKeyEvent(
+                QEvent.Type.KeyPress,
+                Qt.Key.Key_L,
+                Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.AltModifier,
+            ),
+        )
+        assert st._capturing is False
+        assert settings.get("next_language_shortcut") == "ctrl+alt+l"
+        assert language_row["edit"].text() == "ctrl+alt+l"
+        assert st.binding_edit.isEnabled() is True
+
+        # A blank optional row disables the binding instead of erroring.
+        language_row["edit"].setText("")
+        st._apply_binding("next_language")
+        assert settings.get("next_language_shortcut") == ""
+        assert language_row["error"].isHidden() is True
+
+        st._start_capture("next_model")
+        qapp.sendEvent(
+            model_row["capture"],
+            QKeyEvent(
+                QEvent.Type.KeyPress,
+                Qt.Key.Key_M,
+                Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.AltModifier,
+            ),
+        )
+        assert settings.get("next_model_shortcut") == "ctrl+alt+m"
+        model_row["edit"].setText("ctrl+alt+shift+m")
+        st._apply_binding("next_model")
+        assert settings.get("next_model_shortcut") == "ctrl+alt+shift+m"
+        st._clear_binding("next_model")
+        assert settings.get("next_model_shortcut") == ""
+        assert model_row["edit"].text() == ""
+
+        # Shortcut-driven language changes update the Model tab combo.
+        first = controller.next_language()
+        assert first == models.WHISPER_LANGUAGES[0]
+        assert window.model_tab.language_combo.currentData() == first
+        second = controller.next_language()
+        assert second == models.WHISPER_LANGUAGES[1]
+        assert window.model_tab.language_combo.currentData() == second
+
+        # Shortcut-driven model switching updates the table and resets an
+        # incompatible language when moving from Whisper to a TinyASR model.
+        assert controller.next_model() == str(tiny.resolve())
+        assert settings.get("language") == ""
+        assert window.model_tab.language_combo.isEnabled() is False
     finally:
         window.close()
 

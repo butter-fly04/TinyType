@@ -158,6 +158,8 @@ def default_settings() -> dict:
         "external_script_path": "",
         # --- shortcuts --------------------------------------------------
         "transcribe_shortcut": "ctrl+alt+space",
+        "next_language_shortcut": "",  # optional; empty = disabled
+        "next_model_shortcut": "",  # optional; empty = disabled
         "shortcut_activation": "push_to_talk",
         "hold_threshold_ms": 300,
         # --- app behaviour ----------------------------------------------
